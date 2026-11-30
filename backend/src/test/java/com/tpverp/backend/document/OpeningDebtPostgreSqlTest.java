@@ -46,7 +46,7 @@ class OpeningDebtPostgreSqlTest {
                 transaction.executeWithoutResult(status -> fixture.open());
                 assertThat(count(jdbc, "documento_pago")).isZero();
                 assertThat(count(jdbc, "movimiento_caja")).isZero();
-                assertThat(count(jdbc, "movimiento_saldo_socio")).isZero();
+                assertThat(count(jdbc, "member_balance_movement")).isZero();
                 assertThat(count(jdbc, "registro_fiscal")).isZero();
                 assertThat(count(jdbc, "documento_linea")).isZero();
                 assertThat(fixture.exposure()).isEqualByComparingTo("100");
@@ -115,7 +115,7 @@ class OpeningDebtPostgreSqlTest {
                         paidAt, paidAt.plusSeconds(1))).isEmpty();
                 assertThat(collections.customerCollections(fixture.store, fixture.company, UUID.randomUUID(),
                         paidAt, paidAt.plusSeconds(1))).isEmpty();
-                assertThat(count(jdbc, "movimiento_saldo_socio")).isZero();
+                assertThat(count(jdbc, "member_balance_movement")).isZero();
                 assertThat(count(jdbc, "registro_fiscal")).isZero();
                 assertThat(jdbc.queryForObject("select count(*) from documento where total in (100,80) and almacen_id is null and creado_por is null", Long.class))
                         .isEqualTo(2);

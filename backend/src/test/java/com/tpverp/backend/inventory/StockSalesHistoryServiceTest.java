@@ -93,8 +93,8 @@ class StockSalesHistoryServiceTest {
         assertThat(query.nativeQuery()).isTrue();
         assertThat(query.value())
                 .contains("'TICKET'", "'FACTURA_VENTA'", "'ALBARAN_VENTA'", "'RECTIFICATIVA_VENTA'")
-                .contains("document.estado <> 'BORRADOR'")
-                .doesNotContain("document.estado <> 'ANULADO'")
+                .contains("document.estado not in ('BORRADOR','HISTORICO')")
+                .doesNotContain("document.estado <> 'ANULADO'", "document.estado not in ('BORRADOR','HISTORICO','ANULADO')")
                 .contains("document.tienda_id = :storeId")
                 .contains("line.producto_id = :productId")
                 .contains("cast(:fromDate as date)", "cast(:toDate as date)")

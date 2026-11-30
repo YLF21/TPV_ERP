@@ -88,7 +88,7 @@ ERP. El empaquetado no implica publicación ni firma del ejecutable.
 
 ```powershell
 npx vitest run apps/app-migration/src
-node --test desktop/migration-protocol.test.mjs
+node --test desktop/migration-protocol.node-test.mjs
 npm run build --workspace @tpverp/app-migration
 ```
 

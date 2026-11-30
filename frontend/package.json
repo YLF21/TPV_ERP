@@ -34,7 +34,7 @@
     "check:bundle": "node scripts/check-bundle-budgets.mjs",
     "check": "npm test && npm run test:desktop:isolation && npm run build && npm run check:bundle",
     "test": "vitest run --exclude \"e2e/**\"",
-    "test:desktop:isolation": "node --test scripts/migration-isolation.node-test.mjs desktop/migration-protocol.test.mjs desktop/migration-profile.test.mjs",
+    "test:desktop:isolation": "node --test scripts/migration-isolation.node-test.mjs desktop/migration-protocol.node-test.mjs desktop/migration-profile.node-test.mjs",
     "test:e2e": "playwright test",
     "test:e2e:pda": "playwright test --config playwright.pda.config.ts",
     "test:e2e:pda:real": "playwright test --config playwright.pda.real.config.ts",
