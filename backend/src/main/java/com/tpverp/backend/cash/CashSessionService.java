@@ -216,6 +216,19 @@ public class CashSessionService {
     // Records a cash withdrawal in an open session.
     @Transactional
     public CashMovementView withdrawal(UUID terminalId, CashWithdrawalRequest request, Authentication authentication) {
+        return withdrawal(terminalId, request, authentication, null, null);
+    }
+
+    /** Settles an imported supplier balance through the unchanged cash withdrawal policy. */
+    @Transactional
+    public CashMovementView withdrawalForOpeningDebt(UUID terminalId, CashWithdrawalRequest request,
+            Authentication authentication, UUID documentId, UUID paymentId) {
+        return withdrawal(terminalId, request, authentication,
+                Objects.requireNonNull(documentId, "documentId"), Objects.requireNonNull(paymentId, "paymentId"));
+    }
+
+    private CashMovementView withdrawal(UUID terminalId, CashWithdrawalRequest request,
+            Authentication authentication, UUID documentId, UUID paymentId) {
         permissions.requireCashMovementAccess(authentication);
         validateTerminal(terminalId);
         if (request.comment() == null || request.comment().isBlank()) {
@@ -237,7 +250,7 @@ public class CashSessionService {
                 amount, Instant.now(clock),
                 authorization.operator().getId(),
                 authorization.authorizer().getId(),
-                request.comment(), null, null);
+                request.comment(), documentId, paymentId);
         addDenominations(movement, request.denominations());
         return CashMovementView.from(movements.save(movement));
     }

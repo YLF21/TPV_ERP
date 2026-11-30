@@ -51,7 +51,7 @@ public class GestionDashboardReceivablesController {
                         end as pending
                     from documento d join tienda s on s.id = d.tienda_id
                     where d.tienda_id = :storeId and s.empresa_id = :companyId
-                        and d.tipo in ('ALBARAN_VENTA', 'FACTURA_VENTA', 'TICKET')
+                        and d.tipo in ('ALBARAN_VENTA', 'FACTURA_VENTA', 'TICKET', 'APERTURA_DEUDA_CLIENTE')
                         and (d.tipo <> 'TICKET' or d.cuenta_cobrar)
                         and d.estado in ('PENDIENTE', 'PARCIAL') and d.cliente_id is not null
                 """ + (warehouseId == null ? "" : " and d.almacen_id = :warehouseId ") + """

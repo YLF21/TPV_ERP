@@ -4,6 +4,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { execFileSync } from "node:child_process";
 import { extractFile, listPackage, statFile } from "@electron/asar";
 import desktopBuild from "../build/desktop-build-config.cjs";
+import isolation from "../build/desktop-isolation.cjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const apps = [
@@ -17,6 +18,8 @@ export function validateDirectory(directory, app, metadata = desktopBuild.readBu
   const archive = path.join(directory, "resources", "app.asar");
   if (!fs.existsSync(archive)) throw new Error(`${app.title}: falta resources/app.asar`);
   const files = listPackage(archive).map((file) => file.replaceAll("\\", "/"));
+  isolation.assertConsumerPackagePaths(files, app.title);
+  isolation.assertConsumerPackageDirectory(directory, app.title);
   const manifest = JSON.parse(extractFile(archive, "package.json").toString("utf8"));
   if (manifest.version !== metadata.version || manifest.main !== `desktop/${app.main}`
       || manifest.tpvBuild?.electronVersion !== metadata.electronVersion) {

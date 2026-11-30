@@ -1,0 +1,142 @@
+#requires -Version 5.1
+<#
+.SYNOPSIS
+Read-only, offline evidence for the exact reviewed 15-helper QA toolset.
+.DESCRIPTION
+The manifest digest is pinned in this verifier, never supplied by the bundle.
+Only maintenance-tools.sha256.json and tools/ are inspected (plus path metadata).
+Other root content is deliberately outside this evidence, not admitted or run.
+No helper is executed; this does not authorize installation, runtime or transfer.
+All files are held read-only without write/delete sharing during inspection.
+This is point-in-time evidence, not a reusable authorization or issuer signature.
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory = $true)][string] $BundleDirectory,
+    [switch] $AsObject
+)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+if ([regex]::IsMatch([IO.File]::ReadAllText($PSCommandPath), '__[A-Z][A-Z0-9_]+__')) { throw 'LAB_TEMPLATE_UNCONFIGURED' }
+if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { throw '[PATH] Windows required.' }
+$manifestPin = '__TOOLSET_SHA256__'
+$expected = @(
+    'Invoke-TpvServerTransfer.ps1', 'Start-TpvServerTransferMaintenance.ps1',
+    'Invoke-TpvDisasterRecovery.ps1', 'Start-TpvDisasterRecoveryMaintenance.ps1',
+    'Test-TpvBackendProductionBundle.ps1', 'Test-TpvBackendTestBundle.ps1',
+    'Install-TpvBackendTestWindowsService.ps1', 'Install-TpvHttpsWindowsService.ps1',
+    'Set-TpvBackendWindowsAcl.ps1', 'Set-TpvBackendTestWindowsAcl.ps1',
+    'TpvServerPorts.psm1', 'Invoke-TpvBackupRestoreOffline.ps1',
+    'Test-TpvBackupRestoreOfflinePreflight.ps1',
+    'Resolve-TpvBackendInstalledBundleVerifier.ps1', 'Assert-TpvTestLabContext.ps1'
+)
+if (-not ('TpvLabToolset.NativeV1' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Text;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+namespace TpvLabToolset {
+ public static class NativeV1 {
+  [StructLayout(LayoutKind.Sequential)] struct Info {
+   public uint Attributes; public System.Runtime.InteropServices.ComTypes.FILETIME Creation,Access,Write;
+   public uint Volume,SizeHigh,SizeLow,Links,IndexHigh,IndexLow;
+  }
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+  static extern SafeFileHandle CreateFileW(string p,uint a,uint s,IntPtr sa,uint d,uint f,IntPtr t);
+  [DllImport("kernel32.dll", SetLastError=true)] static extern bool GetFileInformationByHandle(SafeFileHandle h,out Info i);
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+  static extern uint GetFinalPathNameByHandleW(SafeFileHandle h,StringBuilder p,uint n,uint f);
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] public static extern uint GetDriveTypeW(string root);
+  public static SafeFileHandle Open(string path,bool directory) {
+   SafeFileHandle h=CreateFileW(path,directory?0u:0x80000000u,directory?3u:1u,IntPtr.Zero,3,
+    0x00200000u | (directory?0x02000000u:0u),IntPtr.Zero);
+   try {
+    if(h.IsInvalid) throw new IOException("[PATH] Cannot lock path: "+path);
+    Info i; if(!GetFileInformationByHandle(h,out i)) throw new IOException("[PATH] Cannot inspect handle.");
+    if((i.Attributes&0x400)!=0 || (((i.Attributes&0x10)!=0)!=directory) || (!directory && i.Links!=1))
+     throw new IOException("[PATH] Reparse points, hardlinks or wrong entry types forbidden.");
+    StringBuilder b=new StringBuilder(32768); uint n=GetFinalPathNameByHandleW(h,b,(uint)b.Capacity,0);
+    if(n==0 || n>=b.Capacity || !String.Equals(b.ToString(),@"\\?\"+path,StringComparison.OrdinalIgnoreCase))
+     throw new IOException("[PATH] Redirected or noncanonical path.");
+    return h;
+   } catch { h.Dispose(); throw; }
+  }
+  public static FileStream Stream(string path) { return new FileStream(Open(path,false),FileAccess.Read); }
+ }
+}
+'@
+}
+function Get-ToolsetHash([IO.Stream] $Stream) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($sha.ComputeHash($Stream)).Replace('-', '') }
+    finally { $sha.Dispose() }
+}
+function Assert-ToolsetInventory([string] $Directory) {
+    $entries = @(Get-ChildItem -LiteralPath $Directory -Force)
+    if ($entries.Count -ne 15 -or @($entries | Where-Object {
+        $_.Name -cnotin $expected -or $_.PSIsContainer
+    }).Count -ne 0) { throw '[INVENTORY] tools/ must contain exactly the 15 reviewed files, no extras or directories.' }
+}
+$handles = [Collections.Generic.List[IDisposable]]::new()
+try {
+    $path = $BundleDirectory.Replace('/', '\')
+    if ($path -cnotmatch '\A[A-Za-z]:\\[^:<>"|?*]+\z' -or $path.Length -gt 180) { throw '[PATH] Explicit bounded local drive path required.' }
+    $path = $path.TrimEnd('\')
+    $parts = $path.Substring(3).Split('\')
+    foreach ($part in $parts) {
+        if (-not $part -or $part -in @('.', '..') -or $part -match '[. ]$|[\x00-\x1F]' -or
+            $part -match '^(?i:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)') { throw '[PATH] Ambiguous path segment.' }
+    }
+    $cursor = $path.Substring(0, 3)
+    if ([TpvLabToolset.NativeV1]::GetDriveTypeW($cursor) -notin @(2, 3)) { throw '[PATH] Local fixed/removable drive required.' }
+    $handles.Add([TpvLabToolset.NativeV1]::Open($cursor, $true))
+    foreach ($part in $parts) {
+        $cursor = [IO.Path]::Combine($cursor, $part)
+        $handles.Add([TpvLabToolset.NativeV1]::Open($cursor, $true))
+    }
+    $toolsPath = [IO.Path]::Combine($path, 'tools')
+    $handles.Add([TpvLabToolset.NativeV1]::Open($toolsPath, $true))
+    Assert-ToolsetInventory $toolsPath
+    $streams = @{}
+    foreach ($name in @('maintenance-tools.sha256.json') + $expected) {
+        $file = if ($name -ceq 'maintenance-tools.sha256.json') { [IO.Path]::Combine($path, $name) }
+                else { [IO.Path]::Combine($toolsPath, $name) }
+        $stream = [TpvLabToolset.NativeV1]::Stream($file)
+        $handles.Add($stream)
+        $streams[$name] = $stream
+        $limit = if ($name -ceq 'maintenance-tools.sha256.json') { 65536 } else { 1048576 }
+        if ($stream.Length -lt 1 -or $stream.Length -gt $limit) { throw '[SIZE] File outside bounded inspection size.' }
+        $ads = @(Get-Item -LiteralPath $file -Stream * -ErrorAction Stop)
+        if ($ads.Count -ne 1 -or $ads[0].Stream -cne ':$DATA') { throw '[PATH] Alternate data streams forbidden.' }
+    }
+    $manifestStream = $streams['maintenance-tools.sha256.json']
+    if ((Get-ToolsetHash $manifestStream) -cne $manifestPin) { throw '[MANIFEST] Reviewed manifest root digest mismatch.' }
+    $manifestStream.Position = 0
+    $reader = [IO.StreamReader]::new($manifestStream, [Text.UTF8Encoding]::new($false, $true), $false, 4096, $true)
+    try { $manifest = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+    $properties = @($manifest.PSObject.Properties)
+    if ($properties.Count -ne 15 -or @($properties | Where-Object {
+        $_.Name -cnotin $expected -or $_.Value -isnot [string] -or $_.Value -cnotmatch '\A[0-9A-F]{64}\z'
+    }).Count -ne 0) { throw '[MANIFEST] Invalid pinned inventory.' }
+    $evidence = [ordered]@{}
+    foreach ($name in $expected) {
+        $digest = Get-ToolsetHash $streams[$name]
+        if ($digest -cne $manifest.PSObject.Properties[$name].Value) { throw "[HASH] Reviewed helper mismatch: $name" }
+        $evidence[$name] = $digest
+    }
+    Assert-ToolsetInventory $toolsPath
+    $result = [pscustomobject]@{
+        Status = 'OFFLINE_TOOLSET_EVIDENCE_ONLY'
+        OperationallyAuthorized = $false
+        BundleDirectory = $path
+        ManifestSha256 = $manifestPin
+        HelperCount = 15
+        Helpers = [pscustomobject]$evidence
+        InspectionScope = 'maintenance-tools.sha256.json;tools/ only'
+    }
+    if ($AsObject) { $result } else { Write-Output 'OFFLINE_TOOLSET_EVIDENCE_ONLY: 15 reviewed helpers. No installation, execution or transfer authorized.' }
+} finally {
+    for ($i = $handles.Count - 1; $i -ge 0; $i--) { $handles[$i].Dispose() }
+}

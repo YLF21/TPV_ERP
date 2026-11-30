@@ -1,0 +1,24 @@
+spring:
+  application:
+    name: Migración de datos
+  main:
+    banner-mode: off
+    log-startup-info: false
+    web-application-type: none
+
+logging:
+  level:
+    root: WARN
+
+tpv:
+  migration:
+    expected-schema-version: 309
+    lock-directory: ${TPV_MIGRATION_LOCK_DIRECTORY:${java.io.tmpdir}/tpv-erp-migration}
+    pg-dump-command: ${TPV_PG_DUMP_COMMAND:}
+    pg-restore-command: ${TPV_PG_RESTORE_COMMAND:}
+    pg-command-timeout: ${TPV_PG_COMMAND_TIMEOUT:10m}
+    resolution-seal-key: ${TPV_MIGRATION_RESOLUTION_KEY:}
+    database:
+      url: ${TPV_DB_URL:}
+      username: ${TPV_DB_USERNAME:}
+      password: ${TPV_DB_PASSWORD:}

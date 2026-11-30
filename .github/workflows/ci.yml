@@ -49,6 +49,26 @@ jobs:
           TPV_TEST_DB_USERNAME: tpv_erp_test
           TPV_TEST_DB_PASSWORD: admin
         run: mvn --batch-mode --no-transfer-progress verify
+      - name: Verify migration native PostgreSQL contracts
+        if: matrix.module == 'backend'
+        working-directory: backend
+        env:
+          TPV_ERP_TEST_DB_URL: jdbc:postgresql://localhost:5432/tpv_erp_test
+          TPV_ERP_TEST_DB_USER: tpv_erp_test
+          TPV_ERP_TEST_DB_PASSWORD: admin
+        run: >-
+          mvn --batch-mode --no-transfer-progress
+          -Dtest=OpeningDebtPostgreSqlTest,MigrationV308PostgreSqlTest,HistoricalImportSearchPathPostgreSqlTest,DocumentSyncPublisherPostgreSqlTest,GestionSalesOverviewRepositoryPostgreSqlTest
+          test
+      - name: Verify independent data migration engine
+        if: matrix.module == 'backend'
+        working-directory: tools/data-migrator
+        env:
+          TPV_ERP_TEST_DB_URL: jdbc:postgresql://localhost:5432/tpv_erp_test
+          TPV_ERP_TEST_DB_USER: tpv_erp_test
+          TPV_ERP_TEST_DB_PASSWORD: admin
+          TPV_MIGRATION_VOLUME_TEST: "1"
+        run: mvn --batch-mode --no-transfer-progress verify
   saas-java:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -136,6 +156,9 @@ jobs:
       - name: Unit tests
         working-directory: ${{ matrix.module }}
         run: npm test
+      - name: Technician tool isolation
+        working-directory: ${{ matrix.module }}
+        run: npm run test:desktop:isolation
       - name: Build
         working-directory: ${{ matrix.module }}
         run: npm run build

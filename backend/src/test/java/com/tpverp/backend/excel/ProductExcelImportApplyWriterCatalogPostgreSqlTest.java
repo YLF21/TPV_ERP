@@ -196,9 +196,15 @@ class ProductExcelImportApplyWriterCatalogPostgreSqlTest {
                     ('producto','precio_compra'), ('producto_precio','importe'),
                     ('producto_precio_historial','importe'), ('producto_proveedor','precio_compra_bruto'),
                     ('entrada_almacen_linea','precio_unitario_compra'), ('salida_almacen_linea','precio_unitario_venta'),
-                    ('documento_linea','precio_unitario'), ('venta_linea_eliminada','precio_unitario'),
+                    ('venta_linea_eliminada','precio_unitario'),
                     ('autorizacion_cambio_precio_venta','precio_unitario'))
-                """, Integer.class, SCHEMA)).isEqualTo(9);
+                """, Integer.class, SCHEMA)).isEqualTo(8);
+        // Imported document lines retain their source precision; live catalog prices stay at three decimals.
+        org.assertj.core.api.Assertions.assertThat(jdbc.queryForObject("""
+                select count(*) from information_schema.columns
+                where table_schema = ? and table_name = 'documento_linea' and column_name = 'precio_unitario'
+                    and data_type = 'numeric' and numeric_precision is null and numeric_scale is null
+                """, Integer.class, SCHEMA)).isOne();
     }
 
     @Test

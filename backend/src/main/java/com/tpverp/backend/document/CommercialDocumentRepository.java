@@ -229,7 +229,7 @@ public interface CommercialDocumentRepository extends JpaRepository<CommercialDo
               left join factura_rectificacion_venta rectification
                 on rectification.documento_id = document.id
              where line.original_document_line_id = :lineId
-               and document.estado not in ('BORRADOR', 'ANULADO')
+               and document.estado not in ('BORRADOR', 'ANULADO', 'HISTORICO')
                and (document.tipo = 'TICKET' or rectification.afecta_stock = true)
             """, nativeQuery = true)
     BigDecimal confirmedRefundedQuantity(@Param("lineId") UUID lineId);
@@ -240,7 +240,7 @@ public interface CommercialDocumentRepository extends JpaRepository<CommercialDo
               join documento rectified on rectified.id = relation.documento_id
              where relation.origen_id = :documentId
                and relation.tipo = 'RECTIFICA'
-               and rectified.estado not in ('BORRADOR', 'ANULADO')
+               and rectified.estado not in ('BORRADOR', 'ANULADO', 'HISTORICO')
                and rectified.total <= 0
             """, nativeQuery = true)
     BigDecimal confirmedReturnAmount(@Param("documentId") UUID documentId);
@@ -256,7 +256,7 @@ public interface CommercialDocumentRepository extends JpaRepository<CommercialDo
               join documento_linea line on line.documento_id = rectified.id
              where relation.origen_id = :documentId
                and relation.tipo = 'RECTIFICA'
-               and rectified.estado not in ('BORRADOR', 'ANULADO')
+               and rectified.estado not in ('BORRADOR', 'ANULADO', 'HISTORICO')
                and rectified.total <= 0
              group by line.impuestos_incluidos,
                       line.regimen_impuesto,
@@ -1115,7 +1115,7 @@ public interface CommercialDocumentRepository extends JpaRepository<CommercialDo
             where document.tienda_id = :storeId
               and line.producto_id = :productId
               and document.tipo in ('TICKET', 'FACTURA_VENTA', 'ALBARAN_VENTA', 'RECTIFICATIVA_VENTA')
-              and document.estado <> 'BORRADOR'
+              and document.estado not in ('BORRADOR','HISTORICO')
               and (cast(:fromDate as date) is null or document.fecha >= cast(:fromDate as date))
               and (cast(:toDate as date) is null or document.fecha <= cast(:toDate as date))
             order by document.fecha desc,

@@ -170,6 +170,7 @@ public class CustomerDocumentExcelExportService {
                   on actor.id = coalesce(document.confirmado_por, document.creado_por)
                  and (actor.tienda_id is null or actor.tienda_id = document.tienda_id)
                 where document.tienda_id = :storeId and document.cliente_id = :customerId
+                  and document.estado <> 'HISTORICO'
                   and document.tipo in (:types) and document.id in (:ids)
                 """, new MapSqlParameterSource()
                         .addValue("storeId", storeId).addValue("customerId", customerId)

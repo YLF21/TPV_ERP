@@ -29,6 +29,7 @@ public class DailyCommercialReportService {
     private final CashMovementRepository cashMovements;
     private final CashPeriodPositionQueryRepository cashPositions;
     private final CurrentOrganization organization;
+    private final OpeningDebtRepository openingDebts;
 
     public DailyCommercialReportService(
             CommercialDocumentRepository documents,
@@ -37,7 +38,8 @@ public class DailyCommercialReportService {
             DocumentRelationRepository relations,
             CashMovementRepository cashMovements,
             CashPeriodPositionQueryRepository cashPositions,
-            CurrentOrganization organization) {
+            CurrentOrganization organization,
+            OpeningDebtRepository openingDebts) {
         this.documents = documents;
         this.payments = payments;
         this.refunds = refunds;
@@ -45,6 +47,7 @@ public class DailyCommercialReportService {
         this.cashMovements = cashMovements;
         this.cashPositions = cashPositions;
         this.organization = organization;
+        this.openingDebts = openingDebts;
     }
 
     // Calculates commercial activity by issue date and real payment date.
@@ -153,6 +156,9 @@ public class DailyCommercialReportService {
                 .filter(payment -> warehouseId == null
                         || warehouseId.equals(payment.getDocumento().getAlmacenId()))
                 .toList();
+        // Disjoint JDBC source: JPA deliberately excludes all opening documents.
+        var openingCollections = openingDebts.customerCollections(
+                store.getId(), store.getEmpresa().getId(), warehouseId, from, to);
         var refundTenders = refunds.findAllByStoreAndCreatedBetween(store.getId(), from, to).stream()
                 .filter(tender -> warehouseId == null
                         || warehouseId.equals(tender.getRefundDocument().getAlmacenId()))
@@ -207,6 +213,9 @@ public class DailyCommercialReportService {
                 .map(DocumentPayment::getImporte)
                 .map(Money::euros)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
+        priorDebtCollected = priorDebtCollected.add(openingCollections.stream()
+                .map(OpeningDebtRepository.CollectedByMethod::amount)
+                .map(Money::euros).reduce(BigDecimal.ZERO, BigDecimal::add));
         var derivedInvoiceNet = issued.stream()
                 .filter(document -> derivedInvoiceIds.contains(document.getId()))
                 .map(CommercialDocument::getTotal)
@@ -321,6 +330,8 @@ public class DailyCommercialReportService {
                 .filter(payment -> isReceivableSale(payment.getDocumento()))
                 .filter(payment -> payment.getDocumento().getFecha().isBefore(date))
                 .forEach(pendingCollectionBuckets::addIncomingPayment);
+        openingCollections.forEach(payment -> pendingCollectionBuckets.add(
+                paymentBucket(payment.methodName()), payment.amount()));
 
         var periodCashMovements = warehouseId == null
                 ? cashMovements.findAllByTiendaIdAndCreadoEnFromInclusiveToExclusiveOrderByCreadoEnAsc(
@@ -454,7 +465,11 @@ public class DailyCommercialReportService {
     }
 
     private static PaymentBucket paymentBucket(DocumentPayment payment) {
-        return switch (payment.getMetodoPago().getNombre()) {
+        return paymentBucket(payment.getMetodoPago().getNombre());
+    }
+
+    private static PaymentBucket paymentBucket(String methodName) {
+        return switch (methodName) {
             case "EFECTIVO" -> PaymentBucket.CASH;
             case "TARJETA" -> PaymentBucket.CARD;
             case "TRANSFERENCIA" -> PaymentBucket.TRANSFER;

@@ -1,6 +1,7 @@
 package com.tpverp.backend.document;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -67,6 +68,89 @@ class VoucherManagementRepositoryPostgreSqlTest {
     @Autowired private StoreVoucherConfigurationRepository configurations;
     @Autowired private VoucherManagementEventRepository events;
     @Autowired private JdbcTemplate jdbc;
+
+    @Test
+    void importedDocumentNumberUsesNativeCodeAndCannotSpendTwice() {
+        var storeId = insertStore();
+        var original = vouchers.saveAndFlush(voucher(storeId, 1, "0007a", "25.00", "HIST-ORIGIN", NOW, null));
+        var service = redemptionService(storeId);
+        assertThat(service.findByCode("0007a")).get().extracting(Voucher::id).isEqualTo(original.id());
+        assertThat(service.findByCode("0007A")).get().extracting(Voucher::id).isEqualTo(original.id());
+        assertThat(service.findByCode("7a")).isEmpty();
+        assertThat(service.findByCode("SOURCE-LOCATOR")).isEmpty();
+        assertThat(service.findByCode(original.familyIdentifier())).isEmpty();
+        assertThat(service.availableBalance("0007a")).isEqualByComparingTo("25.00");
+        var consumed = service.consume("0007a", new BigDecimal("25.00"), purchase(storeId));
+        vouchers.flush();
+        assertThat(consumed.consumedVoucher().id()).isEqualTo(original.id());
+        assertThat(consumed.replacement()).isEmpty();
+        assertThat(jdbc.queryForObject("select saldo from vale where id=?", BigDecimal.class, original.id())).isZero();
+        assertThatThrownBy(() -> service.consume("0007a", BigDecimal.ONE, purchase(storeId)))
+                .hasMessage("vale activo no encontrado");
+    }
+
+    @Test
+    void importedPartialConsumptionClosesOriginalAndOnlyNewNativeCodeSpendsRemainder() {
+        var storeId = insertStore();
+        var seed = voucher(storeId, 1, "000000011", "25.00", "HIST-ORIGIN", NOW, null);
+        var original = vouchers.saveAndFlush(new Voucher(seed.family(), storeId, seed.code(),
+                seed.initialAmount(), List.of(), NOW, null));
+        var service = redemptionService(storeId);
+        var purchase = purchase(storeId);
+        var consumed = service.consume("000000011", new BigDecimal("10.00"), purchase);
+        vouchers.flush();
+        var replacement = consumed.replacement().orElseThrow();
+        assertThat(original.status()).isEqualTo(VoucherStatus.CONSUMED);
+        assertThat(original.balance()).isZero();
+        assertThat(replacement.code()).startsWith("V").isNotEqualTo(original.code());
+        assertThat(replacement.familyIdentifier()).isEqualTo(original.familyIdentifier());
+        assertThat(original.originTickets()).isEmpty();
+        assertThat(replacement.originTickets()).containsExactly(purchase.getNumero());
+        assertThat(replacement.balance()).isEqualByComparingTo("15.00");
+        assertThatThrownBy(() -> service.consume(original.code(), BigDecimal.ONE, purchase(storeId)))
+                .hasMessage("vale activo no encontrado");
+        assertThat(service.availableBalance(replacement.code())).isEqualByComparingTo("15.00");
+        service.consume(replacement.code(), new BigDecimal("15.00"), purchase(storeId));
+        vouchers.flush();
+        assertThat(jdbc.queryForObject("select sum(saldo) from vale where familia_id=?", BigDecimal.class,
+                original.family().id())).isZero();
+    }
+
+    @Test
+    void importedCodeIsCompanyScopedAndNeverUsesOriginOrFamilyAsAlias() {
+        var storeId = insertStore();
+        var otherStoreId = insertStore();
+        var original = vouchers.saveAndFlush(voucher(storeId, 1, "000000021", "25.00", "SHARED-LOCATOR", NOW, null));
+        var other = vouchers.saveAndFlush(voucher(otherStoreId, 1, "000000022", "25.00", "SHARED-LOCATOR", NOW, null));
+        var service = redemptionService(storeId);
+        assertThat(service.findByCode(other.code())).isEmpty();
+        assertThat(service.findByCode("SHARED-LOCATOR")).isEmpty();
+        assertThat(service.findByCode(original.familyIdentifier())).isEmpty();
+        assertThat(service.findByCode(original.code())).isPresent();
+        assertThat(redemptionService(otherStoreId).findByCode(other.code())).isPresent();
+    }
+
+    private CommercialDocument purchase(UUID storeId) {
+        var purchase = mock(CommercialDocument.class);
+        when(purchase.getTiendaId()).thenReturn(storeId);
+        when(purchase.getTipo()).thenReturn(CommercialDocumentType.TICKET);
+        when(purchase.getNumero()).thenReturn("T-NATIVE-" + UUID.randomUUID());
+        return purchase;
+    }
+
+    private VoucherService redemptionService(UUID storeId) {
+        var companyId = jdbc.queryForObject("select empresa_id from tienda where id=?", UUID.class, storeId);
+        var organization = mock(CurrentOrganization.class);
+        var store = mock(Store.class);
+        var company = mock(com.tpverp.backend.organization.Company.class);
+        when(store.getId()).thenReturn(storeId);
+        when(store.getTimezone()).thenReturn("Atlantic/Canary");
+        when(company.getId()).thenReturn(companyId);
+        when(organization.currentStore()).thenReturn(store);
+        when(organization.currentCompany()).thenReturn(company);
+        return new VoucherService(vouchers, mock(VoucherEventRepository.class), organization,
+                java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
+    }
 
     @Test
     void executesNullFiltersAndSeparatesActiveFromExpired() {
@@ -205,8 +289,9 @@ class VoucherManagementRepositoryPostgreSqlTest {
             LocalDate expiresOn) {
         var companyId = jdbc.queryForObject(
                 "select empresa_id from tienda where id = ?", UUID.class, storeId);
+        var storeCode = jdbc.queryForObject("select codigo_tienda from tienda where id=?", String.class, storeId);
         var family = families.saveAndFlush(new VoucherFamily(
-                companyId, storeId, "001", sequence, createdAt));
+                companyId, storeId, storeCode, sequence, createdAt));
         return new Voucher(
                 family, storeId, code, new BigDecimal(amount),
                 List.of(originTicket), createdAt, expiresOn);

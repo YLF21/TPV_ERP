@@ -1,0 +1,145 @@
+#requires -Version 5.1
+<#
+.SYNOPSIS
+Read-only VirtualBox host precheck for the fixed __SERVER_CODE__/__STORE_CODE__ laboratory VMs.
+.DESCRIPTION
+Inspects metadata only. This never authorizes VM startup, network changes,
+installation, transfer, certificate use, database access, or execution.
+The three *Info parameters exist solely for offline parser fixtures.
+#>
+[CmdletBinding()]
+param(
+    [string] $VBoxManagePath = '__VBOXMANAGE_PATH__',
+    [AllowEmptyString()][string] $SourceMachineInfo,
+    [AllowEmptyString()][string] $DestinationMachineInfo,
+    [AllowEmptyString()][string] $HostOnlyInterfacesInfo,
+    [switch] $AsObject
+)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+if ([regex]::IsMatch([IO.File]::ReadAllText($PSCommandPath), '__[A-Z][A-Z0-9_]+__')) { throw 'LAB_TEMPLATE_UNCONFIGURED' }
+
+$sourceId = '__SOURCE_VM_ID__'
+$destinationId = '__DESTINATION_VM_ID__'
+$adapterName = '__HOST_ONLY_ADAPTER_NAME__'
+
+function ConvertFrom-VBoxMachineInfo([string] $Raw) {
+    $values = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($line in ($Raw -split "`r?`n")) {
+        if (-not $line.Trim()) { continue }
+        # VBox 7.2 emits a bare recording-screen heading in machine-readable mode.
+        if ($line -match '^\s*rec_screen[0-9]+\s*$') { continue }
+        if ($line -notmatch '^(?:"(?<quoted>[^"]+)"|(?<plain>[^=]+))=(?<value>.*)$') {
+            throw '[VBOX] Malformed machine-readable line.'
+        }
+        $key = if ($Matches.ContainsKey('quoted')) { $Matches['quoted'] } else { $Matches['plain'] }
+        if ($values.ContainsKey($key)) { throw "[VBOX] Duplicate key: $key" }
+        $value = $Matches.value
+        if ($value.Length -ge 2 -and $value[0] -eq '"' -and $value[$value.Length - 1] -eq '"') {
+            $value = $value.Substring(1, $value.Length - 2)
+        }
+        $values.Add($key, $value)
+    }
+    return $values
+}
+
+function Get-Required([Collections.Generic.Dictionary[string,string]] $Values, [string] $Key) {
+    if (-not $Values.ContainsKey($Key) -or -not $Values[$Key]) { throw "[VBOX] Missing $Key" }
+    return $Values[$Key]
+}
+
+function Get-HostOnlyAdapter([string] $Raw) {
+    $blocks = @($Raw -split '(?:\r?\n){2,}' | Where-Object { $_.Trim() })
+    $adapters = @()
+    foreach ($block in $blocks) {
+        $properties = @{}
+        foreach ($line in ($block -split "`r?`n")) {
+            if ($line -match '^(?<key>[A-Za-z0-9]+):\s*(?<value>.*)$') { $properties[$Matches.key] = $Matches.value.Trim() }
+        }
+        if ($properties['Name'] -ceq $adapterName) { $adapters += ,$properties }
+    }
+    if ($adapters.Count -ne 1) { return $false }
+    return ($adapters[0]['IPAddress'] -ceq '__HOST_ONLY_IP__' -and
+        $adapters[0]['NetworkMask'] -ceq '__HOST_ONLY_NETMASK__' -and
+        $adapters[0]['Status'] -ceq 'Up')
+}
+
+function Test-Role([string] $Role, [string] $Raw, [string] $ExpectedId, [bool] $AdapterValid) {
+    $errors = [Collections.Generic.List[string]]::new()
+    $values = ConvertFrom-VBoxMachineInfo $Raw
+    $uuid = Get-Required $values 'UUID'
+    $hardwareUuid = Get-Required $values 'hardwareuuid'
+    $state = Get-Required $values 'VMState'
+    $name = if ($values.ContainsKey('name')) { $values['name'] } else { '' }
+    if ($uuid -cne $ExpectedId -or $hardwareUuid -cne $ExpectedId) { $errors.Add('UUID_OR_HARDWARE_UUID_MISMATCH') }
+    $sharedFolderKeys = @($values.Keys | Where-Object { $_ -match '^(?i:SharedFolder|sharedfolder)' })
+    $portForwardKeys = @($values.Keys | Where-Object { $_ -match '^(?i:natpf|.*portforward)' })
+    if ($sharedFolderKeys.Count) { $errors.Add('SHARED_FOLDERS_PRESENT') }
+    if ($portForwardKeys.Count) { $errors.Add('PORT_FORWARDING_PRESENT') }
+    $nic1 = ''
+    for ($i = 1; $i -le 8; $i++) {
+        $nic = Get-Required $values "nic$i"
+        if ($i -eq 1) { $nic1 = $nic }
+        elseif ($nic -cne 'none') { $errors.Add("EXTRA_NIC_$i") }
+        if ($nic -cnotin @('none', 'null', 'hostonly')) { $errors.Add("FORBIDDEN_NIC_$i`:$nic") }
+    }
+    if ($nic1 -ceq 'hostonly') {
+        if (-not $values.ContainsKey('hostonlyadapter1') -or $values['hostonlyadapter1'] -cne $adapterName) {
+            $errors.Add('WRONG_HOST_ONLY_ADAPTER')
+        }
+        if (-not $AdapterValid) { $errors.Add('HOST_ONLY_INTERFACE_MISMATCH') }
+    } elseif ($nic1 -cnotin @('none', 'null')) { $errors.Add('NIC1_NOT_ISOLATED') }
+    if ($state -cnotin @('poweroff', 'running')) { $errors.Add("UNEXPECTED_VM_STATE:$state") }
+    $cableOn = $values.ContainsKey('cableconnected1') -and $values['cableconnected1'] -ceq 'on'
+    $networkReady = $errors.Count -eq 0 -and $state -ceq 'running' -and
+        $nic1 -ceq 'hostonly' -and $cableOn
+    $status = if ($errors.Count) { 'REJECTED' }
+        elseif ($networkReady) { 'NETWORK_CONFIG_READY_NOT_AUTHORIZED' }
+        else { 'CUSTODY_SAFE_NOT_TRANSFER_READY' }
+    return [pscustomobject]@{
+        Role = $Role
+        NameInformationalOnly = $name
+        UUID = $uuid
+        HardwareUUID = $hardwareUuid
+        VMState = $state
+        Nic1 = $nic1
+        CableConnected1 = $cableOn
+        SharedFolderKeys = $sharedFolderKeys
+        PortForwardKeys = $portForwardKeys
+        Status = $status
+        NetworkConfigurationReady = [bool]$networkReady
+        Findings = @($errors)
+    }
+}
+
+$fixtureCount = @($PSBoundParameters.Keys | Where-Object { $_ -in @('SourceMachineInfo', 'DestinationMachineInfo', 'HostOnlyInterfacesInfo') }).Count
+if ($fixtureCount -notin @(0, 3)) { throw '[INPUT] Supply all three fixture outputs or none.' }
+if ($fixtureCount -eq 0) {
+    if (-not (Test-Path -LiteralPath $VBoxManagePath -PathType Leaf)) { throw '[VBOX] VBoxManage not found.' }
+    $SourceMachineInfo = (& $VBoxManagePath showvminfo $sourceId --machinereadable 2>&1) -join "`n"
+    if ($LASTEXITCODE -ne 0) { throw '[VBOX] Source metadata query failed.' }
+    $DestinationMachineInfo = (& $VBoxManagePath showvminfo $destinationId --machinereadable 2>&1) -join "`n"
+    if ($LASTEXITCODE -ne 0) { throw '[VBOX] Destination metadata query failed.' }
+    $HostOnlyInterfacesInfo = (& $VBoxManagePath list hostonlyifs 2>&1) -join "`n"
+    if ($LASTEXITCODE -ne 0) { throw '[VBOX] Host-only metadata query failed.' }
+}
+$adapterValid = Get-HostOnlyAdapter $HostOnlyInterfacesInfo
+$source = Test-Role 'SOURCE' $SourceMachineInfo $sourceId $adapterValid
+$destination = Test-Role 'DESTINATION' $DestinationMachineInfo $destinationId $adapterValid
+$result = [pscustomobject]@{
+    Status = if (-not $adapterValid -or $source.Status -eq 'REJECTED' -or $destination.Status -eq 'REJECTED') { 'REJECTED' }
+        elseif ($source.NetworkConfigurationReady -and $destination.NetworkConfigurationReady) { 'NETWORK_CONFIG_READY_NOT_AUTHORIZED' }
+        else { 'CUSTODY_SAFE_NOT_TRANSFER_READY' }
+    HostOnlyAdapterValid = [bool]$adapterValid
+    Source = $source
+    Destination = $destination
+    ExecutionAuthorized = $false
+    InstallationAuthorized = $false
+    TransferAuthorized = $false
+    CertificateValidated = $false
+    AclValidated = $false
+    WindowsLicenseValidated = $false
+    Note = 'Metadata only; no guest, SaaS, certificate, ACL, license or recovery-state checks.'
+}
+if ($AsObject) { return $result }
+$result | ConvertTo-Json -Depth 6

@@ -10,6 +10,7 @@ export type GestionModuleKey =
   | "gestion.roles"
   | "gestion.cashClosures"
   | "gestion.cashCurrentBalances"
+  | "gestion.migrationHistory"
   | "gestion.verifactu"
   | "gestion.controlAlerts"
   | "gestion.documentTemplates";
@@ -24,6 +25,13 @@ const modulePermissions: Record<GestionModuleKey, Permission[]> = {
   "gestion.roles": ["ROLES_MANAGE"],
   "gestion.cashClosures": ["GESTION_CUENTAS", "CASH_READ"],
   "gestion.cashCurrentBalances": ["GESTION_CUENTAS", "CASH_READ"],
+  "gestion.migrationHistory": [
+    "GESTION_VENTAS",
+    "GESTION_PRODUCTO",
+    "GESTION_ALMACEN",
+    "GESTION_CUENTAS",
+    "CUSTOMER_RECEIVABLES_READ"
+  ],
   "gestion.verifactu": ["VERIFACTU_READ"],
   "gestion.controlAlerts": ["CONTROL_ALERTS_READ", "CONTROL_ALERTS_MANAGE"],
   "gestion.documentTemplates": ["DOCUMENT_TEMPLATES_MANAGE"]

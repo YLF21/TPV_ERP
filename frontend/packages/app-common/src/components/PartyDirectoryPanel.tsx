@@ -143,7 +143,7 @@ export type SupplierView = {
   id: string; supplierId: string; legalName: string; tradeName?: string | null; documentType: string;
   version?: number | null;
   documentNumber: string; address?: FiscalAddress | null; phone?: string | null; email?: string | null;
-  notes?: string | null; active: boolean;
+  notes?: string | null; active: boolean; addresses?: CustomerContactAddress[];
 };
 
 export type MemberDirectoryView = Partial<Pick<CustomerView, "address" | "notes" | "outstandingDebt" | "creditEnabled" | "creditLimit" | "creditBlocked" | "paymentTermDays" | "discount">> & {
@@ -491,6 +491,8 @@ export function PartyDirectoryPanel({
   const classicWindow = app !== "pda";
   const ventaEditor = app === "venta";
   const customerEditor = ventaEditor && !isSupplier;
+  const supplierBook = isSupplier && classicWindow;
+  const bookEditor = customerEditor || supplierBook;
   const addressBook = useCustomerAddressBookEditor(session, (customer, resetForm) => {
     if (resetForm) {
       const next = partyFormFromView(customer, false);
@@ -781,7 +783,7 @@ export function PartyDirectoryPanel({
     const nextForm = customerEditor ? { ...emptyPartyForm, creditEnabled: false } : emptyPartyForm;
     setSelectedId(null); setForm(nextForm); setInitialForm(nextForm); setFormErrors([]); setDocumentError(""); setStatus("");
     setExistingCentralCustomer(null); setAddressReloadConfirmation(false);
-    if (customerEditor) addressBook.openNew(nextForm);
+    if (bookEditor) addressBook.openNew(nextForm);
     setMemberCandidateQuery(""); setMemberCandidateId(null); setDialogOpen(true);
   }
   function openEntry(entry: PartyDirectoryEntry) {
@@ -793,6 +795,9 @@ export function PartyDirectoryPanel({
       const nextForm = partyFormFromView(editableEntry as CustomerView | SupplierView, isSupplier);
       setForm(nextForm); setInitialForm(nextForm); setFormErrors([]); setDocumentError("");
       if (customerEditor) addressBook.openExisting(editableEntry as CustomerView, nextForm);
+      else if (supplierBook) void addressBook.openSupplier(editableEntry as SupplierView,nextForm,managementMode, detail => {
+        const fresh=partyFormFromView(detail,true);setForm(fresh);setInitialForm(fresh);return fresh;
+      });
     }
     setExistingCentralCustomer(null); setAddressReloadConfirmation(false);
     setStatus(""); setDialogOpen(true);
@@ -888,28 +893,28 @@ export function PartyDirectoryPanel({
 
   function closeDialog(confirmed = false) {
     if (!saving && !centralBusy) {
-      if (!confirmed && (!isMember || (app !== "pda" && selectedId)) && (JSON.stringify(form) !== JSON.stringify(initialForm) || customerEditor && addressBook.dirty)) {
+      if (!confirmed && (!isMember || (app !== "pda" && selectedId)) && (JSON.stringify(form) !== JSON.stringify(initialForm) || bookEditor && addressBook.dirty)) {
         if (classicWindow) { setConfirmation("discard"); return; }
         if (!window.confirm(t("party.confirm.discard"))) return;
       }
       setDialogOpen(false); setSelectedId(null); setMemberCandidateId(null); setMemberCandidateQuery("");
-      if (customerEditor) addressBook.cancel();
+      if (bookEditor) addressBook.cancel();
       setExistingCentralCustomer(null); setAddressReloadConfirmation(false);
     }
   }
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    if ((isMember && (app === "pda" || !selectedMemberCustomer)) || saving || centralBusy || customerEditor && addressBook.busy || existingCentralCustomer || !canWrite) return;
+    if ((isMember && (app === "pda" || !selectedMemberCustomer)) || saving || centralBusy || bookEditor && addressBook.busy || supplierBook && addressBook.supplierLoadFailed || existingCentralCustomer || !canWrite) return;
     setDocumentError("");
     if (customerEditor && addressBook.dirty && (addressBook.status === "PENDING" || addressBook.status === "CONFLICT")) {
       setStatus(t(addressBook.status === "PENDING" ? "party.customerEditor.address.pending" : "party.customerEditor.address.conflict")); return;
     }
     // Pending/conflicting books must retain their exact payload until reconciled.
-    const addressDrafts = customerEditor && addressBook.status !== "PENDING" && addressBook.status !== "CONFLICT"
+    const addressDrafts = (supplierBook && ventaEditor) || (customerEditor && addressBook.status !== "PENDING" && addressBook.status !== "CONFLICT")
       ? addressBook.drafts.map(uppercaseContactLocation) : addressBook.drafts;
-    const requestForm = customerEditor ? formWithDefaultContact(form, addressDrafts) : ventaEditor ? uppercaseContactLocation(form) : form;
-    const invalidContact = customerEditor ? firstInvalidCustomerContact(addressBook.drafts) : null;
+    const requestForm = bookEditor ? formWithDefaultContact(form, addressDrafts) : ventaEditor ? uppercaseContactLocation(form) : form;
+    const invalidContact = bookEditor ? firstInvalidCustomerContact(addressBook.drafts) : null;
     if (invalidContact) {
       addressBook.select(addressBook.drafts[invalidContact.index].id);
       if (isMember) setMemberTab("customer");
@@ -926,14 +931,16 @@ export function PartyDirectoryPanel({
       const saved = await apiRequest<CustomerView | SupplierView>(editId ? `${editEndpoint}/${editId}` : editEndpoint, {
         method: editId ? "PUT" : "POST", token: session.accessToken,
         body: { ...buildPartyRequest(requestForm, isSupplier, member),
-          ...(customerEditor ? { addresses: customerContactRequests(addressDrafts), ...(editId ? { expectedVersion: addressBook.source?.version ?? customer?.version } : {}) } : {}) }
+          ...(bookEditor ? { addresses: customerContactRequests(addressDrafts), ...(editId ? { expectedVersion: supplierBook ? addressBook.supplierVersion : addressBook.source?.version ?? customer?.version } : {}) } : {}) }
       });
-      setDialogOpen(false); if (customerEditor) addressBook.cancel();
+      setDialogOpen(false); if (bookEditor) addressBook.cancel();
       await load(false); setStatus(t(customerEditor && (saved as CustomerView)?.addressSyncStatus === "PENDING" ? "party.customerEditor.address.savedPending" : "party.saveSuccess"));
     } catch (error) {
       const addressFailure = customerEditor && apiProblemCode(error)?.startsWith("CUSTOMER_ADDRESSES_");
       const identityFailure = !isSupplier ? customerIdentityFailure(error) : undefined;
-      if (addressFailure) setStatus(t(customerAddressError(error)));
+      if (supplierBook && apiProblemCode(error)==="SUPPLIER_ADDRESSES_VERSION_CONFLICT") setStatus(t("party.customerEditor.address.stale"));
+      else if (supplierBook && apiProblemCode(error)==="SUPPLIER_ADDRESSES_INVALID") setStatus(t("party.customerEditor.address.invalid"));
+      else if (addressFailure) setStatus(t(customerAddressError(error)));
       else if (identityFailure) {
         const message = t(identityFailure.messageKey);
         if (identityFailure.documentField) { setFormErrors(["documentNumber"]); setDocumentError(message); }
@@ -1056,7 +1063,7 @@ export function PartyDirectoryPanel({
   }
   const partyEditForm = <form ref={partyFormRef} className="product-create-form party-create-form" onSubmit={submit}>
           {app !== "pda" && !isSupplier && selected && creditOverview(isMember && selectedMemberCustomer ? selectedMemberCustomer : selected as CustomerView)}
-          <fieldset disabled={!canWrite || saving || centralBusy || customerEditor && addressBook.busy}>
+          <fieldset disabled={!canWrite || saving || centralBusy || bookEditor && addressBook.busy}>
             <PartyFormFields
               form={form}
               errors={formErrors}
@@ -1066,11 +1073,11 @@ export function PartyDirectoryPanel({
               uppercaseAddress={ventaEditor}
               addressSuggestions={ventaEditor && canWrite ? {
                 session,
-                scopeKey: customerEditor ? addressBook.selectedId : `supplier:${selectedId ?? "new"}`,
+                scopeKey: bookEditor ? addressBook.selectedId : `supplier:${selectedId ?? "new"}`,
                 disabled: saving || centralBusy || customerEditor && addressBook.busy || confirmation !== null || existingCentralCustomer !== null || addressReloadConfirmation,
                 onSelect: address => {
                   const selectedAddress = uppercaseContactLocation(address);
-                  if (customerEditor) addressBook.applyAddress(selectedAddress);
+                  if (bookEditor) addressBook.applyAddress(selectedAddress);
                   else setForm(current => ({ ...current, ...selectedAddress }));
                   setFormErrors(current => current.filter(field => !["address", "postalCode", "city", "province", "country"].includes(field)));
                 },
@@ -1094,7 +1101,7 @@ export function PartyDirectoryPanel({
                 }}
               />}
               </>}
-              contactEditor={customerEditor && addressBook.selected ? {
+              contactEditor={bookEditor && addressBook.selected ? {
                 value: addressBook.selected,
                 onChange: (field, value) => { addressBook.change(field, value); setFormErrors(current => current.filter(error => error !== field)); },
                 heading: <CustomerAddressBookHeading addresses={addressBook.drafts} selectedId={addressBook.selectedId} disabled={addressBook.busy || saving || centralBusy}
@@ -1119,6 +1126,10 @@ export function PartyDirectoryPanel({
               onChange={update}
             />
           </fieldset>
+          {supplierBook && !canWrite && addressBook.drafts.length > 1 && <details>
+            <summary>{t("party.gestion.section.contact")} ({addressBook.drafts.length})</summary>
+            <ol>{addressBook.drafts.map(entry=><li key={entry.id}>{[entry.address,entry.postalCode,entry.city,entry.province,entry.country,entry.phone,entry.email,entry.notes].filter(Boolean).join(" · ")}</li>)}</ol>
+          </details>}
           {status && <p className="product-create-status" role="status">{status}</p>}
           <footer className="filter-actions erp-dialog-actions-row">
             <DialogDismissButton type="button" className="erp-dialog-action-cancel erp-dialog-dismiss" disabled={saving || centralBusy} onClick={() => closeDialog()}>{t("common.cancel")}</DialogDismissButton>
@@ -1126,7 +1137,7 @@ export function PartyDirectoryPanel({
               {selected && !isMember && allowSafeRetirement && session.permissions.includes("ADMIN") && <button type="button" className="safe-retirement-open" onClick={openSafeRetirement} disabled={saving || centralBusy}>{t("safeManagement.action.retire")}</button>}
               {selected && customerReceivablesActionVisible(kind, true, session.permissions) && onOpenCustomerReceivables && <button type="button" onClick={() => onOpenCustomerReceivables(isMember ? (selected as MemberDirectoryView).customerId : selected.id)}>{t("party.action.viewReceivables")}</button>}
               {selected && canWrite && (!isMember || selected.active || selectedMember?.customerActive) && <button type="button" className={selected.active ? "party-deactivate-button" : "party-activate-button"} onClick={() => void toggleActive()} disabled={saving || centralBusy}>{t(selected.active ? "party.action.deactivate" : "party.action.activate")}</button>}
-              {canWrite && <button type="submit" className="erp-dialog-action-confirm" disabled={saving || centralBusy || customerEditor && addressBook.busy}>{saving ? t("party.saving") : t("common.save")}</button>}
+              {canWrite && <button type="submit" className="erp-dialog-action-confirm" disabled={saving || centralBusy || bookEditor && addressBook.busy || supplierBook && addressBook.supplierLoadFailed}>{saving ? t("party.saving") : t("common.save")}</button>}
             </div>
           </footer>
         </form>;

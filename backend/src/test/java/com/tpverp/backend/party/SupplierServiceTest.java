@@ -85,6 +85,25 @@ class SupplierServiceTest {
     }
 
     @Test
+    void localAddressBookCanSelectDefaultAndLegacyUpdatesPreserveOtherLocations() {
+        when(suppliers.findByIdAndCompanyId(supplier.getId(), PartyTestData.id(company))).thenReturn(Optional.of(supplier));
+        var first = new CustomerAddressEntry(java.util.UUID.randomUUID(),new CustomerAddressEntry.Address("Sede","35001","Ciudad",null,"ES"),null,null,null);
+        var second = new CustomerAddressEntry(java.util.UUID.randomUUID(),new CustomerAddressEntry.Address("Almacén","35002","Ciudad",null,"ES"),"111",null,"Recepción");
+        var command = new SupplierService.SupplierCommand("Proveedor",null,DocumentType.CIF,"B1",null,null,null,null,List.of(second,first),0L);
+        var updated=service().update(supplier.getId(),command);
+        assertThat(updated.addresses()).containsExactly(second,first);
+        assertThat(updated.address().getAddress()).isEqualTo("Almacén");
+        var legacy=new SupplierService.SupplierCommand("Proveedor",null,DocumentType.CIF,"B1",
+                new FiscalAddress("Almacén nuevo",null,"Ciudad",null,"ES"),"222",null,null);
+        var again=service().update(supplier.getId(),legacy);
+        assertThat(again.addresses()).hasSize(2); assertThat(again.addresses().get(1)).isEqualTo(first);
+        assertThat(again.addresses().getFirst().id()).isEqualTo(second.id());
+        assertThatThrownBy(()->service().update(supplier.getId(),new SupplierService.SupplierCommand(
+                "Proveedor",null,DocumentType.CIF,"B1",null,null,null,null,List.of(first),9L)))
+                .hasMessage("SUPPLIER_ADDRESSES_VERSION_CONFLICT");
+    }
+
+    @Test
     void createsSupplierWithAutomaticCompanyCode() {
         when(suppliers.findByCompanyIdAndDocumentTypeAndDocumentNumber(
                 PartyTestData.id(company), DocumentType.CIF, "B2"))

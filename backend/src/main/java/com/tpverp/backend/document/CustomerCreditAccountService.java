@@ -49,10 +49,12 @@ public class CustomerCreditAccountService {
 
         var companyOutstanding = money(customers.outstandingDebt(customerId));
         var companyOverdue = money(customers.overdueDebt(customerId, businessDate));
+        var openingSummary = customers.storeOpeningDebtSummary(customerId, store.getId());
+        var openingOutstanding = openingSummary == null ? zero() : money(openingSummary.getOutstandingDebt());
         var storeOutstanding = scopedDocuments.stream()
                 .map(CommercialDocument::getPendingTotal)
                 .map(CustomerCreditAccountService::money)
-                .reduce(zero(), BigDecimal::add);
+                .reduce(openingOutstanding, BigDecimal::add);
         var storeOverdue = scopedDocuments.stream()
                 .filter(document -> money(document.getPendingTotal()).signum() > 0)
                 .filter(document -> document.getDueDate() != null
@@ -70,7 +72,8 @@ public class CustomerCreditAccountService {
                 customer.getPaymentTermDays(), customer.isCreditBlocked(),
                 customer.isBlockOnOverdue(), companyOutstanding, companyOverdue,
                 available, storeOutstanding, storeOverdue,
-                scopedDocuments.stream().filter(value -> money(value.getPendingTotal()).signum() > 0).count(),
+                scopedDocuments.stream().filter(value -> money(value.getPendingTotal()).signum() > 0).count()
+                        + (openingSummary == null ? 0 : openingSummary.getOpenDocumentCount()),
                 scopedDocuments.stream().filter(value -> money(value.getPendingTotal()).signum() > 0)
                         .filter(value -> value.getDueDate() != null
                                 && value.getDueDate().isBefore(businessDate)).count(),

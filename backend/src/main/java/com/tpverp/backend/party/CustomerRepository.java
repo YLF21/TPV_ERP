@@ -63,7 +63,7 @@ public interface CustomerRepository extends JpaRepository<Customer, UUID> {
                 group by documento_id
             ) payment on payment.documento_id = document.id
             where document.cliente_id = :customerId
-              and (document.tipo in ('ALBARAN_VENTA','FACTURA_VENTA')
+              and (document.tipo in ('ALBARAN_VENTA','FACTURA_VENTA','APERTURA_DEUDA_CLIENTE')
                   or (document.tipo = 'TICKET' and document.cuenta_cobrar = true))
               and document.estado in ('PENDIENTE','PARCIAL')
               and not exists (
@@ -85,7 +85,7 @@ public interface CustomerRepository extends JpaRepository<Customer, UUID> {
                 group by documento_id
             ) payment on payment.documento_id = document.id
             where document.cliente_id = :customerId
-              and (document.tipo in ('ALBARAN_VENTA','FACTURA_VENTA')
+              and (document.tipo in ('ALBARAN_VENTA','FACTURA_VENTA','APERTURA_DEUDA_CLIENTE')
                   or (document.tipo = 'TICKET' and document.cuenta_cobrar = true))
               and document.estado in ('PENDIENTE','PARCIAL')
               and document.fecha_vencimiento < :businessDate
@@ -107,6 +107,23 @@ public interface CustomerRepository extends JpaRepository<Customer, UUID> {
         BigDecimal getOverdueDebt();
     }
 
+    interface StoreOpeningDebtSummary {
+        BigDecimal getOutstandingDebt();
+        long getOpenDocumentCount();
+    }
+
+    @Query(value = """
+            select coalesce(sum(document.total - coalesce(payment.paid, 0)), 0) as outstandingDebt,
+                   count(*) as openDocumentCount
+            from documento document
+            left join (select documento_id, sum(importe) paid from documento_pago group by documento_id) payment
+                on payment.documento_id = document.id
+            where document.cliente_id = :customerId and document.tienda_id = :storeId
+              and document.tipo = 'APERTURA_DEUDA_CLIENTE' and document.estado in ('PENDIENTE','PARCIAL')
+              and document.origen_apertura is not null and document.total > coalesce(payment.paid, 0)
+            """, nativeQuery = true)
+    StoreOpeningDebtSummary storeOpeningDebtSummary(@Param("customerId") UUID customerId, @Param("storeId") UUID storeId);
+
     @Query(value = """
             select document.cliente_id as customerId,
                    coalesce(sum(document.total - coalesce(payment.paid, 0)), 0) as outstandingDebt,
@@ -121,7 +138,7 @@ public interface CustomerRepository extends JpaRepository<Customer, UUID> {
                 group by documento_id
             ) payment on payment.documento_id = document.id
             where document.cliente_id in (:customerIds)
-              and (document.tipo in ('ALBARAN_VENTA','FACTURA_VENTA')
+              and (document.tipo in ('ALBARAN_VENTA','FACTURA_VENTA','APERTURA_DEUDA_CLIENTE')
                   or (document.tipo = 'TICKET' and document.cuenta_cobrar = true))
               and document.estado in ('PENDIENTE','PARCIAL')
               and not exists (

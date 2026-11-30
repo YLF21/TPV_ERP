@@ -78,5 +78,20 @@ class VoucherPresentationSnapshotFactoryTest {
             legacy.remove("userName");
             assertThat(factory.read(mapper.writeValueAsString(legacy)).userName()).isNull();
         }
+
+        // A migrated self-reference must survive renewal without masquerading as the real purchase.
+        var imported = new Voucher(store.getId(), "T-001", new BigDecimal("25.00"), List.of(),
+                Instant.parse("2020-01-02T10:00:00Z"));
+        imported.capturePrintSnapshot(mapper.writeValueAsString(new VoucherPresentationSnapshot(
+                3, null, saved.template(), null, null, List.of(
+                        new VoucherPresentationSnapshot.TraceEntry("T-001", null,
+                                LocalDate.of(2020, 1, 2), "IMPORTACION_VALE")), true, null)));
+        when(source.getTotal()).thenReturn(new BigDecimal("10.00"));
+        var renewal = factory.read(factory.create(voucher, source, imported));
+        assertThat(renewal.traceability()).extracting(VoucherPresentationSnapshot.TraceEntry::operation)
+                .containsExactly("IMPORTACION_VALE", "CONSUMO_PARCIAL");
+        assertThat(renewal.traceability()).extracting(VoucherPresentationSnapshot.TraceEntry::documentType)
+                .containsExactly(null, CommercialDocumentType.TICKET);
+        assertThat(imported.originTickets()).isEmpty();
     }
 }

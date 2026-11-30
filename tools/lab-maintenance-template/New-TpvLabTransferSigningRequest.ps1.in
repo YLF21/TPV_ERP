@@ -1,0 +1,49 @@
+#requires -Version 5.1
+<#
+.SYNOPSIS
+Prepares an UNSIGNED, non-operational request. No database, service, key store or network.
+.DESCRIPTION
+The canonical capsule.json is the only file the release custodian signs (CMS detached).
+The __BUILD_LABEL__ executable is copied byte for byte. No identities are issued or modified.
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$SupportDirectory,
+    [Parameter(Mandatory)][string]$OutputDirectory,
+    [ValidateRange(1,48)][int]$ValidHours=24
+)
+$ErrorActionPreference='Stop'
+if ([regex]::IsMatch([IO.File]::ReadAllText($PSCommandPath), '__[A-Z][A-Z0-9_]+__')) { throw 'LAB_TEMPLATE_UNCONFIGURED' }
+Set-StrictMode -Version Latest
+Import-Module (Join-Path $PSScriptRoot 'TpvLabDistributionIO.psm1') -Force -DisableNameChecking
+$support=Resolve-LabFilePath $SupportDirectory -Directory
+$target=Resolve-LabFilePath $OutputDirectory -New
+Assert-LabOutputSeparate $target $support
+$null=& (Join-Path $PSScriptRoot 'Test-TpvLabMaintenanceToolset.ps1') -BundleDirectory $support -AsObject
+$sha='__BACKEND_SHA256__'
+$jar=Resolve-LabFilePath (Join-Path $support '__BACKEND_JAR_FILENAME__')
+if ((Get-FileHash -Algorithm SHA256 -LiteralPath $jar).Hash -cne $sha) {throw 'LAB_SOURCE_NOT_EXACT___BUILD_LABEL_UPPER__'}
+$start=[DateTime]::UtcNow
+$culture=[Globalization.CultureInfo]::InvariantCulture
+$format="yyyy-MM-dd'T'HH:mm:ss'Z'"
+$manifest=[ordered]@{
+    format='ES_POS_LAB_TRANSFER_V1'; purpose='LAB_TRANSFER_ONLY'
+    releaseId='__RELEASE_ID__'; schema='__SCHEMA_VERSION__'; sequence=__RELEASE_SEQUENCE__
+    runtimeClass='REAL'; capability='DUAL'; storeCode='__STORE_CODE__'; serverCode='__SERVER_CODE__'
+    installationId='__INSTALLATION_ID__'
+    sourceVmId='__SOURCE_VM_ID__'; destinationVmId='__DESTINATION_VM_ID__'
+    backendSha256=$sha; toolsetSha256='__TOOLSET_SHA256__'
+    saasLabOrigin='__SAAS_LAB_ORIGIN__'; saasStoreId='__SAAS_STORE_ID__'
+    notBeforeUtc=$start.ToString($format,$culture); notAfterUtc=$start.AddHours($ValidHours).ToString($format,$culture)
+}
+$stage=New-LabStaging $target
+try {
+    Copy-LabFile $jar (Join-Path $stage 'backend.jar') 200MB $sha
+    Copy-LabToolset $support (Join-Path $stage 'toolset')
+    $bytes=[Text.UTF8Encoding]::new($false).GetBytes(($manifest|ConvertTo-Json -Compress))
+    $out=[IO.File]::Open((Join-Path $stage 'capsule.json'),'CreateNew','Write','None')
+    try {$out.Write($bytes,0,$bytes.Length);$out.Flush($true)}finally{$out.Dispose()}
+    $hash=(Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $stage 'capsule.json')).Hash
+    [IO.Directory]::Move($stage,$target)
+} catch {throw "LAB_REQUEST_NOT_PUBLISHED (quarantine: $stage): $($_.Exception.Message)"}
+[pscustomobject]@{Status='UNSIGNED_AWAITING_CUSTODIAN';RequestDirectory=$target;ManifestSha256=$hash;NotAfterUtc=$manifest.notAfterUtc;DeploymentAuthorized=$false}

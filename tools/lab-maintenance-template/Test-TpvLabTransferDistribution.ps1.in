@@ -1,0 +1,100 @@
+#requires -Version 5.1
+<#
+.SYNOPSIS
+Offline reception inspection of an exact QA laboratory distribution.
+.DESCRIPTION
+Requires exactly capsule/ and toolset/ at the root. toolset/ contains exactly
+maintenance-tools.sha256.json and tools/. The existing capsule and toolset
+verifiers enforce all inner inventories, fixed hashes and signed bindings.
+TrustedSignerSha256 is the public certificate SHA256 obtained OUT OF BAND from
+the custodian, never learned from the distribution or its embedded certificate.
+The preliminary toolset check initializes its reviewed native handle helper;
+both verifiers then run again while all payloads and ancestor directories are
+locked against modification/rename. Membership and UTC validity are rechecked
+at the end. No helper, JAR, service, database, certificate store or network runs.
+AsObject returns Status=INSPECTED_LAB_DISTRIBUTION_ONLY, validated identity/hash
+and expiry evidence, and InstallationAuthorized/TransferAuthorized/
+ExecutionAuthorized=false. Without AsObject the same record is compact JSON.
+This point-in-time observation NEVER authorizes deployment, execution or transfer.
+An accurate host clock and the pin's issuance/revocation remain external duties.
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory = $true)][string] $BundleDirectory,
+    [Parameter(Mandatory = $true)][ValidatePattern('\A[0-9A-Fa-f]{64}\z')][string] $TrustedSignerSha256,
+    [switch] $AsObject
+)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+if ([regex]::IsMatch([IO.File]::ReadAllText($PSCommandPath), '__[A-Z][A-Z0-9_]+__')) { throw 'LAB_TEMPLATE_UNCONFIGURED' }
+Import-Module (Join-Path $PSScriptRoot 'TpvLabDistributionIO.psm1') -Force -DisableNameChecking
+$root = Resolve-LabFilePath $BundleDirectory -Directory
+$capsulePath = Join-Path $root 'capsule'
+$toolsetPath = Join-Path $root 'toolset'
+$toolsPath = Join-Path $toolsetPath 'tools'
+function Assert-ReceptionInventory([string] $Directory, [Collections.IDictionary] $Expected) {
+    $entries = @(Get-ChildItem -LiteralPath $Directory -Force)
+    if ($entries.Count -ne $Expected.Count) { throw '[DISTRIBUTION] Unexpected reception inventory.' }
+    foreach ($entry in $entries) {
+        if ($entry.Name -cnotin @($Expected.Keys) -or $entry.PSIsContainer -ne $Expected[$entry.Name] -or
+            ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw '[DISTRIBUTION] Unexpected entry name/type or reparse point.' }
+    }
+}
+$rootInventory = [ordered]@{ capsule=$true; toolset=$true }
+$toolsetInventory = [ordered]@{ 'maintenance-tools.sha256.json'=$false; tools=$true }
+$capsuleInventory = [ordered]@{ 'backend.jar'=$false; 'capsule.json'=$false; 'capsule.p7s'=$false }
+Assert-ReceptionInventory $root $rootInventory
+Assert-ReceptionInventory $toolsetPath $toolsetInventory
+$preflight = & (Join-Path $PSScriptRoot 'Test-TpvLabMaintenanceToolset.ps1') -BundleDirectory $toolsetPath -AsObject
+if ($preflight.Status -cne 'OFFLINE_TOOLSET_EVIDENCE_ONLY' -or $preflight.HelperCount -ne 15) { throw '[DISTRIBUTION] Toolset preflight failed.' }
+$helperInventory = [ordered]@{}
+foreach ($property in $preflight.Helpers.PSObject.Properties) { $helperInventory[$property.Name] = $false }
+$handles = [Collections.Generic.List[IDisposable]]::new()
+try {
+    # This helper comes from the reviewed verifier next to THIS script, not from
+    # toolset/tools/ in the untrusted delivery. No delivered helper is executed.
+    $cursor = $root.Substring(0, 3)
+    $handles.Add([TpvLabToolset.NativeV1]::Open($cursor, $true))
+    foreach ($part in $root.Substring(3).Split('\')) {
+        $cursor = [IO.Path]::Combine($cursor, $part)
+        $handles.Add([TpvLabToolset.NativeV1]::Open($cursor, $true))
+    }
+    foreach ($directory in @($capsulePath, $toolsetPath, $toolsPath)) {
+        $handles.Add([TpvLabToolset.NativeV1]::Open($directory, $true))
+    }
+    foreach ($name in $capsuleInventory.Keys) { $handles.Add([TpvLabToolset.NativeV1]::Stream((Join-Path $capsulePath $name))) }
+    $handles.Add([TpvLabToolset.NativeV1]::Stream((Join-Path $toolsetPath 'maintenance-tools.sha256.json')))
+    foreach ($name in $helperInventory.Keys) { $handles.Add([TpvLabToolset.NativeV1]::Stream((Join-Path $toolsPath $name))) }
+    $capsule = & (Join-Path $PSScriptRoot 'Test-TpvLabTransferCapsule.ps1') -BundleDirectory $capsulePath -TrustedSignerSha256 $TrustedSignerSha256 -AsObject
+    $toolset = & (Join-Path $PSScriptRoot 'Test-TpvLabMaintenanceToolset.ps1') -BundleDirectory $toolsetPath -AsObject
+    if ($capsule.Status -cne 'INSPECTED_LAB_TRANSFER_ONLY' -or $toolset.Status -cne 'OFFLINE_TOOLSET_EVIDENCE_ONLY' -or
+        $capsule.InstallationAuthorized -or $capsule.TransferAuthorized -or $capsule.ExecutionAuthorized -or $toolset.OperationallyAuthorized -or
+        $toolset.ManifestSha256 -cne '__TOOLSET_SHA256__') { throw '[DISTRIBUTION] Child verification contract failed.' }
+    Assert-ReceptionInventory $root $rootInventory
+    Assert-ReceptionInventory $toolsetPath $toolsetInventory
+    Assert-ReceptionInventory $capsulePath $capsuleInventory
+    Assert-ReceptionInventory $toolsPath $helperInventory
+    $styles = [Globalization.DateTimeStyles]::AssumeUniversal -bor [Globalization.DateTimeStyles]::AdjustToUniversal
+    $before = [DateTime]::ParseExact($capsule.NotBeforeUtc, "yyyy-MM-dd'T'HH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture, $styles)
+    $after = [DateTime]::ParseExact($capsule.NotAfterUtc, "yyyy-MM-dd'T'HH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture, $styles)
+    $now = [DateTime]::UtcNow
+    if ($now -lt $before -or $now -ge $after) { throw '[WINDOW] Distribution outside signed validity window at end of reception.' }
+    $result = [pscustomobject][ordered]@{
+        Status = 'INSPECTED_LAB_DISTRIBUTION_ONLY'
+        InstallationAuthorized = $false
+        TransferAuthorized = $false
+        ExecutionAuthorized = $false
+        BundleDirectory = $root
+        ReleaseId = $capsule.ReleaseId
+        BackendSha256 = $capsule.BackendSha256
+        ToolsetSha256 = $toolset.ManifestSha256
+        HelperCount = $toolset.HelperCount
+        TrustedSignerSha256 = $capsule.TrustedSignerSha256
+        NotBeforeUtc = $capsule.NotBeforeUtc
+        NotAfterUtc = $capsule.NotAfterUtc
+        InspectedAtUtc = $now.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture)
+    }
+    if ($AsObject) { $result } else { $result | ConvertTo-Json -Compress }
+} finally {
+    for ($i = $handles.Count - 1; $i -ge 0; $i--) { $handles[$i].Dispose() }
+}

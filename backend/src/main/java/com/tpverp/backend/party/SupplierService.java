@@ -48,18 +48,25 @@ public class SupplierService {
                 command.documentNumber(), command.address(), command.phone(),
                 command.email(), command.notes());
         supplier.assignCode(codes.nextSupplier(company));
+        if(command.addresses()!=null) supplier.replaceAddresses(command.addresses());
         return SupplierView.from(suppliers.save(supplier));
     }
 
     @Transactional
     public SupplierView update(UUID id, SupplierCommand command) {
         Supplier supplier = supplier(id);
+        if (command.addresses()!=null && (command.expectedVersion()==null || command.expectedVersion()!=supplier.getVersion()))
+            throw new CustomerIdentityException("SUPPLIER_ADDRESSES_VERSION_CONFLICT",org.springframework.http.HttpStatus.CONFLICT);
         ensureUnique(context.currentCompany().getId(), command.documentType(),
                 command.documentNumber(), id);
         supplier.update(
                 command.legalName(), command.tradeName(), command.documentType(),
                 command.documentNumber(), command.address(), command.phone(),
                 command.email(), command.notes());
+        if(command.addresses()!=null) {
+            supplier.replaceAddresses(command.addresses());
+            suppliers.flush(); // Return the new optimistic-lock version, not the pre-update snapshot.
+        }
         return SupplierView.from(supplier);
     }
 
@@ -129,7 +136,11 @@ public class SupplierService {
             FiscalAddress address,
             String phone,
             String email,
-            String notes) {
+            String notes, List<CustomerAddressEntry> addresses, Long expectedVersion) {
+        public SupplierCommand(String legalName,String tradeName,DocumentType documentType,
+                String documentNumber,FiscalAddress address,String phone,String email,String notes) {
+            this(legalName,tradeName,documentType,documentNumber,address,phone,email,notes,null,null);
+        }
     }
 
     public record SupplierView(
@@ -145,7 +156,7 @@ public class SupplierService {
             String email,
             String notes,
             boolean active,
-            List<RepresentativeLinkView> representatives) {
+            List<RepresentativeLinkView> representatives,List<CustomerAddressEntry> addresses) {
 
         static SupplierView from(Supplier supplier) {
             return new SupplierView(
@@ -155,7 +166,7 @@ public class SupplierService {
                     supplier.getFiscalAddress(), supplier.getPhone(), supplier.getEmail(),
                     supplier.getNotes(), supplier.isActive(),
                     supplier.getRepresentatives().stream()
-                            .map(RepresentativeLinkView::from).toList());
+                            .map(RepresentativeLinkView::from).toList(),supplier.getAddresses());
         }
     }
 

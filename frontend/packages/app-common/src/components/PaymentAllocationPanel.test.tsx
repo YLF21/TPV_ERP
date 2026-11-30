@@ -1138,7 +1138,31 @@ describe("PaymentAllocationPanel", () => {
     expect((amountInput as HTMLInputElement).disabled).toBe(true);
   });
 
-  it("keeps the voucher code selected when the voucher is not active", async () => {
+  it("uses the same printed voucher code for lookup and payment, including leading zeros", async () => {
+    const onAdd = vi.fn();
+    const resolve = vi.fn().mockResolvedValue({ code:"000a0123", balance:"7.00", status:"ACTIVE" });
+    const {container} = render(<PaymentAllocationPanel locale="es" session={{...session, allocations:[]}} providers={[]}
+      manualCardEnabled initialMethod="VOUCHER" onResolveVoucher={resolve} onAdd={onAdd} onQuery={vi.fn()} />);
+    const input = within(container).getByRole("textbox", {name:"CÓDIGO DE VALE"});
+    fireEvent.change(input, {target:{value:"000a0123"}}); fireEvent.keyDown(input, {key:"Enter"});
+    await waitFor(() => expect(resolve).toHaveBeenCalledWith("000a0123"));
+    expect(onAdd).toHaveBeenCalledWith(expect.objectContaining({kind:"VOUCHER", voucherCode:"000a0123"}), expect.anything());
+  });
+
+  it.each([["UNIQUE-LOCATOR", null], ["STALE-ALIAS", {code:"000701", balance:"10.00", status:"ACTIVE"}]] as const)(
+    "does not use %s as a second voucher code", async (locator, result) => {
+    const onAdd = vi.fn();
+    const {container} = render(<PaymentAllocationPanel locale="es" session={{...session, allocations:[]}} providers={[]}
+      manualCardEnabled initialMethod="VOUCHER" onResolveVoucher={vi.fn().mockResolvedValue(result)} onAdd={onAdd} onQuery={vi.fn()} />);
+    const input = within(container).getByRole("textbox", {name:"CÓDIGO DE VALE"});
+    fireEvent.change(input, {target:{value:locator}}); fireEvent.keyDown(input, {key:"Enter"});
+    expect(await within(container).findByRole("alert")).toHaveTextContent("Escanea el código de barras del vale");
+    expect(onAdd).not.toHaveBeenCalled();
+    await waitFor(() => expect(document.activeElement).toBe(input));
+  });
+
+  it.each([["CONSUMED", "Este vale ya fue consumido"], ["EXPIRED", "Este vale ha caducado"]] as const)(
+    "rejects %s without adding the voucher and restores scanner focus", async (status, message) => {
     const onAdd = vi.fn();
     const { container } = render(<PaymentAllocationPanel
       locale="es"
@@ -1148,8 +1172,8 @@ describe("PaymentAllocationPanel", () => {
       initialMethod="VOUCHER"
       onResolveVoucher={vi.fn().mockResolvedValue({
         code: "V-USED",
-        balance: "0.00",
-        status: "CONSUMED",
+        balance: status === "EXPIRED" ? "10.00" : "0.00",
+        status,
       })}
       onAdd={onAdd}
       onQuery={vi.fn()}
@@ -1158,7 +1182,7 @@ describe("PaymentAllocationPanel", () => {
     fireEvent.change(voucherInput, { target: { value: "V-USED" } });
     fireEvent.keyDown(voucherInput, { key: "Enter" });
 
-    expect((await within(container).findByRole("alert")).textContent).toContain("Este vale ya fue consumido");
+    expect((await within(container).findByRole("alert")).textContent).toContain(message);
     expect(onAdd).not.toHaveBeenCalled();
     await waitFor(() => expect(document.activeElement).toBe(voucherInput));
   });

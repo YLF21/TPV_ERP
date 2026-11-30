@@ -1,0 +1,17 @@
+package com.tpverp.tools.migration;
+
+/** Aggregate monetary totals; no row-level or identifying value is exposed. */
+public enum HistoricalDocumentAmountCode {
+    SOURCE_TICKET_TOTAL,
+    SOURCE_INVOICE_TOTAL,
+    SOURCE_SALES_DELIVERY_NOTE_TOTAL,
+    SOURCE_EXTRA_DOCUMENT_TOTAL,
+    SOURCE_SUPPLIER_DELIVERY_NOTE_TOTAL,
+    REFERENCED_TICKET_PAYMENT_TOTAL,
+    ORPHAN_TICKET_PAYMENT_TOTAL,
+    INVOICE_TAXABLE_BASE_TOTAL,
+    INVOICE_VAT_TOTAL,
+    INVOICE_SURCHARGE_TOTAL,
+    CANONICAL_SALES_TOTAL,
+    CANONICAL_PURCHASE_TOTAL
+}

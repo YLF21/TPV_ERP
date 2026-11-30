@@ -1,0 +1,78 @@
+package com.tpverp.tools.migration;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+class DesktopPartyImportSafetyTest {
+    @TempDir Path temporary;
+    private final JsonMapper json=JsonMapper.builder().build();
+
+    @Test void countryIssuesAreExplicitAndDoNotBlockUnrelatedCaseAndSpanishNameIsResolved() throws Exception {
+        var first=party("1");first.put("Pais","España");
+        var second=party("2");second.put("Pais","Unrecognized country text");
+        try(var session=open(List.of(first,second))) {
+            var plan=plan(session,false);
+            var safety=DesktopPartyImportSafety.inspect(session,plan,null,DesktopPartyOmissions.inspect(session,plan));
+            assertEquals("ES",safety.defaultCountry("cliente:1"));
+            assertEquals(List.of(),safety.issuesForRows(List.of("cliente:1")));
+            assertEquals(List.of("PARTY_ADDRESS_COUNTRY_UNRESOLVED"),safety.issuesForRows(List.of("cliente:2")));
+            assertTrue(safety.rowIssues().containsKey("cliente:2"));
+        }
+    }
+
+    @Test void deduplicatesOnlyCompleteEqualAddressTuplesAndRetainsDifferentContacts() throws Exception {
+        for(boolean different:new boolean[]{false,true}) {
+            var first=party("1");var second=party("2");
+            first.put("Domicilio","Same street");second.put("Domicilio","Same street");
+            if(different)second.put("Telefono","999");
+            try(var session=open(List.of(first,second))) {
+                var plan=plan(session,true);
+                var safety=DesktopPartyImportSafety.inspect(session,plan,DesktopPartyReviews.inspect(session,plan),DesktopPartyOmissions.inspect(session,plan));
+                safety.requireSafe();assertEquals(different?2:1,safety.addressCount("cliente:2"));
+                var book=json.readTree(safety.addressesJson("cliente:2",UUID.randomUUID(),UUID.randomUUID()));
+                assertEquals("Same street",book.get(0).path("address").path("address").asText());
+                if(different)assertEquals("999",book.get(0).path("phone").asText());
+            }
+        }
+    }
+
+    @Test void membershipCardsCannotBeLostOrSharedAcrossDifferentDestinationIdentities() throws Exception {
+        for(boolean grouped:new boolean[]{false,true}) {
+            var first=party("1");var second=party("2");
+            first.put("TarjetaSocioID","CARD-A");second.put("TarjetaSocioID",grouped?"CARD-B":"CARD-A");
+            try(var session=open(List.of(first,second))) {
+                var plan=plan(session,grouped);
+                var safety=DesktopPartyImportSafety.inspect(session,plan,grouped?DesktopPartyReviews.inspect(session,plan):null,DesktopPartyOmissions.inspect(session,plan));
+                String code=grouped?"PARTY_REVIEW_MEMBERSHIP_CONFLICT":"PARTY_MEMBERSHIP_CARD_COLLISION";
+                assertTrue(safety.issues().contains(code));
+                assertTrue(safety.issuesForRows(List.of("cliente:1")).contains(code));
+                assertTrue(safety.issuesForRows(List.of("cliente:2")).contains(code));
+            }
+        }
+    }
+
+    private DesktopMigrationSession open(List<Map<String,String>> customers) throws Exception {
+        Path archive=temporary.resolve(UUID.randomUUID()+".BHB");
+        MasterDataTestFixtures.createArchive(archive,Map.of("cliente",customers));
+        var session=new DesktopMigrationSession();session.open(archive);return session;
+    }
+    private JsonNode plan(DesktopMigrationSession session,boolean grouped) throws Exception {
+        return json.readTree("""
+                {"version":1,"sourceSha256":"%s","rules":[],"partyReviews":%s}
+                """.formatted(session.sourceSha256(),grouped?"""
+                [{"members":["cliente:1","cliente:2"],"primary":"cliente:2","legalName":"Reviewed customer","documentType":"OTRO","documentNumber":"REVIEWED"}]
+                """:"[]"));
+    }
+    private static Map<String,String> party(String id) {
+        var row=new LinkedHashMap<>(MasterDataTestFixtures.customer(id));row.put("CIF","SAME");return row;
+    }
+}

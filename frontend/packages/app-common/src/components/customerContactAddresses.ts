@@ -16,7 +16,7 @@ export function uppercaseContactLocation<T extends Pick<PartyContactForm, "city"
 export function newCustomerContact(source?: Partial<PartyContactForm>, id: string = crypto.randomUUID()): CustomerContactDraft {
   return { id, phone: source?.phone ?? "", email: source?.email ?? "", address: source?.address ?? "", postalCode: source?.postalCode ?? "", city: source?.city ?? "", province: source?.province ?? "", country: source?.country ?? "ES", notes: source?.notes ?? "" };
 }
-export function customerContactDrafts(customer: CustomerView, fallback: PartyForm): CustomerContactDraft[] {
+export function customerContactDrafts(customer: Pick<CustomerView,"addresses">, fallback: PartyForm): CustomerContactDraft[] {
   return customer.addresses?.length ? customer.addresses.map(entry => newCustomerContact({
     phone: entry.phone ?? "", email: entry.email ?? "", notes: entry.notes ?? "", address: entry.address?.address ?? "",
     postalCode: entry.address?.postalCode ?? "", city: entry.address?.city ?? "", province: entry.address?.province ?? "", country: entry.address?.country ?? "",

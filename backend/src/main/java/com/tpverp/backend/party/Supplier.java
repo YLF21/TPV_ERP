@@ -14,6 +14,10 @@ import jakarta.persistence.OneToMany;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 import java.util.LinkedHashSet;
+import java.util.ArrayList;
+import java.util.List;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -47,6 +51,10 @@ public class Supplier {
 
     @Embedded
     private FiscalAddress fiscalAddress;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name="addresses_json", nullable=false, columnDefinition="jsonb")
+    private List<CustomerAddressEntry> addresses = List.of();
 
     @Column(length = 64)
     private String telefono;
@@ -102,6 +110,25 @@ public class Supplier {
         this.telefono = PartyValues.optional(phone);
         this.email = PartyValues.optional(email);
         this.observaciones = PartyValues.optional(notes);
+        // Legacy clients edit the primary contact only, never discard the other addresses.
+        var entries = new ArrayList<>(addresses == null ? List.<CustomerAddressEntry>of() : addresses);
+        var primary = new CustomerAddressEntry(entries.isEmpty() ? id : entries.getFirst().id(),
+                CustomerAddressEntry.Address.from(fiscalAddress), telefono, this.email, observaciones);
+        if (entries.isEmpty()) entries.add(primary); else entries.set(0,primary);
+        addresses = List.copyOf(entries);
+    }
+
+    public List<CustomerAddressEntry> getAddresses() {
+        return addresses == null || addresses.isEmpty() ? List.of(new CustomerAddressEntry(id,
+                CustomerAddressEntry.Address.from(fiscalAddress),telefono,email,observaciones)) : List.copyOf(addresses);
+    }
+
+    void replaceAddresses(List<CustomerAddressEntry> entries) {
+        try { addresses = CustomerAddressEntry.validated(entries); }
+        catch (CustomerIdentityException invalid) { throw new CustomerIdentityException("SUPPLIER_ADDRESSES_INVALID",invalid.status()); }
+        var primary = addresses.getFirst();
+        fiscalAddress = primary.address().local();
+        telefono = primary.phone(); email = primary.email(); observaciones = primary.notes();
     }
 
     public SupplierRepresentative linkRepresentative(

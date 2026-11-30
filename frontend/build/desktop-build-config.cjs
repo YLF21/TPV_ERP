@@ -1,6 +1,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
+const { technicianPackageExclusions } = require("./desktop-isolation.cjs");
 
 const frontendRoot = path.resolve(__dirname, "..");
 const apps = {
@@ -51,7 +52,7 @@ function createDesktopConfig(appKey) {
     productName: app.productName,
     artifactName: `${app.artifactPrefix}-\${version}-\${arch}.\${ext}`,
     directories: { app: ".", output: `../../output/desktop-production/${appKey}` },
-    files: ["**/*", "!**/*.map", "!**/.env*", "!node_modules/**"],
+    files: ["**/*", "!**/*.map", "!**/.env*", "!node_modules/**", ...technicianPackageExclusions],
     extraResources: [{ from: "../../tools/write-backend-config.ps1", to: "write-backend-config.ps1" }],
     extraMetadata: {
       name: `tpv-erp-app-${appKey}`,
