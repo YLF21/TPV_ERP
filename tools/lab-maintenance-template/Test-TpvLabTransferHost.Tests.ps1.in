@@ -1,0 +1,114 @@
+#requires -Version 5.1
+$ErrorActionPreference = 'Stop'
+if ([regex]::IsMatch([IO.File]::ReadAllText($PSCommandPath), '__[A-Z][A-Z0-9_]+__')) { throw 'LAB_TEMPLATE_UNCONFIGURED' }
+$validator = Join-Path $PSScriptRoot 'Test-TpvLabTransferHost.ps1'
+$hostOnly = @'
+Name:            __HOST_ONLY_ADAPTER_NAME__
+IPAddress:       __HOST_ONLY_IP__
+NetworkMask:     __HOST_ONLY_NETMASK__
+Status:          Up
+'@
+$source = @'
+name="Informational source name"
+UUID="__SOURCE_VM_ID__"
+hardwareuuid="__SOURCE_VM_ID__"
+VMState="poweroff"
+nic1="hostonly"
+hostonlyadapter1="__HOST_ONLY_ADAPTER_NAME__"
+cableconnected1="on"
+nic2="none"
+nic3="none"
+nic4="none"
+nic5="none"
+nic6="none"
+nic7="none"
+nic8="none"
+'@
+$destination = @'
+name="Informational destination name"
+UUID="__DESTINATION_VM_ID__"
+hardwareuuid="__DESTINATION_VM_ID__"
+VMState="running"
+nic1="null"
+cableconnected1="off"
+nic2="none"
+nic3="none"
+nic4="none"
+nic5="none"
+nic6="none"
+nic7="none"
+nic8="none"
+'@
+$passed = 0
+function Assert-Test([string] $Name, [scriptblock] $Check) {
+    & $Check
+    $script:passed++
+    Write-Output "PASS $Name"
+}
+function Inspect([string] $Source = $script:source, [string] $Destination = $script:destination,
+    [string] $HostOnly = $script:hostOnly) {
+    & $validator -SourceMachineInfo $Source -DestinationMachineInfo $Destination -HostOnlyInterfacesInfo $HostOnly -AsObject
+}
+function Assert-Finding([string] $Name, [string] $Source = $script:source,
+    [string] $Destination = $script:destination, [string] $HostOnly = $script:hostOnly,
+    [string] $Expected, [string] $Role = 'DESTINATION') {
+    Assert-Test $Name {
+        $result = Inspect $Source $Destination $HostOnly
+        $record = if ($Role -eq 'SOURCE') { $result.Source } else { $result.Destination }
+        if ($record.Status -ne 'REJECTED' -or $record.Findings -notcontains $Expected -or
+            $result.TransferAuthorized -or $result.ExecutionAuthorized) {
+            throw "Unexpected result for ${Name}: $($record | ConvertTo-Json -Compress)"
+        }
+    }
+}
+Assert-Test 'custody baseline is not transfer-ready' {
+    $r = Inspect
+    if ($r.Status -ne 'CUSTODY_SAFE_NOT_TRANSFER_READY' -or
+        $r.Source.Status -ne 'CUSTODY_SAFE_NOT_TRANSFER_READY' -or
+        $r.Destination.Status -ne 'CUSTODY_SAFE_NOT_TRANSFER_READY' -or
+        $r.TransferAuthorized -or $r.ExecutionAuthorized -or $r.InstallationAuthorized -or
+        $r.CertificateValidated -or $r.AclValidated -or $r.WindowsLicenseValidated) { throw 'Unsafe baseline.' }
+}
+Assert-Test 'names are informational' {
+    $r = Inspect ($source.Replace('Informational source name','Anything')) ($destination.Replace('Informational destination name','Anything'))
+    if ($r.Status -ne 'CUSTODY_SAFE_NOT_TRANSFER_READY') { throw 'Name wrongly used as identity.' }
+}
+Assert-Finding 'source UUID mismatch' -Source ($source.Replace('__SOURCE_VM_ID__','__OTHER_SOURCE_VM_ID__')) -Role SOURCE -Expected UUID_OR_HARDWARE_UUID_MISMATCH
+Assert-Finding 'destination hardware UUID mismatch' -Destination ($destination.Replace('hardwareuuid="__DESTINATION_VM_ID__"','hardwareuuid="__OTHER_DESTINATION_VM_ID__"')) -Expected UUID_OR_HARDWARE_UUID_MISMATCH
+foreach ($mode in @('nat','natnetwork','bridged','generic','intnet')) {
+    Assert-Finding "forbidden destination $mode" -Destination ($destination.Replace('nic1="null"', "nic1=`"$mode`"")) -Expected "FORBIDDEN_NIC_1:$mode"
+    Assert-Finding "forbidden source $mode" -Source ($source.Replace('nic1="hostonly"', "nic1=`"$mode`"")) -Role SOURCE -Expected "FORBIDDEN_NIC_1:$mode"
+}
+Assert-Finding 'extra NIC rejected' -Destination ($destination.Replace('nic2="none"','nic2="hostonly"')) -Expected EXTRA_NIC_2
+Assert-Finding 'shared folder rejected' -Destination ($destination + "`nSharedFolderNameMachineMapping1=`"data`"") -Expected SHARED_FOLDERS_PRESENT
+Assert-Finding 'source shared folder rejected' -Source ($source + "`nSharedFolderNameMachineMapping1=`"data`"") -Role SOURCE -Expected SHARED_FOLDERS_PRESENT
+Assert-Finding 'port forwarding rejected even with null NIC' -Destination ($destination + "`nnatpf1=`"ssh,tcp,,2222,,22`"") -Expected PORT_FORWARDING_PRESENT
+Assert-Finding 'source port forwarding rejected' -Source ($source + "`nnatpf1=`"ssh,tcp,,2222,,22`"") -Role SOURCE -Expected PORT_FORWARDING_PRESENT
+Assert-Finding 'wrong host-only adapter' -Destination ($destination.Replace('nic1="null"','nic1="hostonly"') + "`nhostonlyadapter1=`"Other`"") -Expected WRONG_HOST_ONLY_ADAPTER
+Assert-Finding 'wrong host-only interface IP' -Source $source -HostOnly ($hostOnly.Replace('__HOST_ONLY_IP__','__OTHER_HOST_ONLY_IP__')) -Role SOURCE -Expected HOST_ONLY_INTERFACE_MISMATCH
+Assert-Test 'duplicate host-only adapter rejected' {
+    $r = Inspect $source $destination ($hostOnly + "`n`n" + $hostOnly)
+    if ($r.Status -ne 'REJECTED' -or $r.HostOnlyAdapterValid) { throw 'Duplicate adapter accepted.' }
+}
+Assert-Test 'VirtualBox recording heading is tolerated' {
+    $r = Inspect ($source + "`n rec_screen0") $destination
+    if ($r.Status -ne 'CUSTODY_SAFE_NOT_TRANSFER_READY') { throw 'Known recording heading misparsed.' }
+}
+Assert-Test 'running host-only configuration remains unauthorized' {
+    $readySource = $source.Replace('VMState="poweroff"','VMState="running"')
+    $readyDestination = $destination.Replace('nic1="null"','nic1="hostonly"').Replace('cableconnected1="off"','cableconnected1="on"') + "`nhostonlyadapter1=`"__HOST_ONLY_ADAPTER_NAME__`""
+    $r = Inspect $readySource $readyDestination
+    if ($r.Status -ne 'NETWORK_CONFIG_READY_NOT_AUTHORIZED' -or $r.TransferAuthorized -or $r.ExecutionAuthorized -or
+        $r.CertificateValidated -or $r.AclValidated -or $r.WindowsLicenseValidated) { throw 'Network metadata became authorization.' }
+}
+Assert-Test 'duplicate metadata is rejected' {
+    $caught = $null
+    try { $null = Inspect $source ($destination + "`nnic1=`"nat`"") } catch { $caught = $_.Exception.Message }
+    if ($caught -notmatch 'Duplicate key') { throw "Expected duplicate rejection: $caught" }
+}
+Assert-Test 'incomplete fixture input is rejected' {
+    $caught = $null
+    try { $null = & $validator -SourceMachineInfo $source -AsObject } catch { $caught = $_.Exception.Message }
+    if ($caught -notmatch '\[INPUT\]') { throw "Expected input rejection: $caught" }
+}
+Write-Output "Tests: $passed passed."

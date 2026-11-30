@@ -527,6 +527,56 @@ class DailyCommercialReportServiceTest {
         return payment(fixture, document, amount, createdAt, "EFECTIVO");
     }
 
+    @Test
+    void openingCollectionsOnlyIncreasePriorDebtAndItsMethodsAlongsideOrdinaryPayments() {
+        var fixture = fixture();
+        var current = confirmed(CommercialDocumentType.TICKET, REPORT_DATE, "40.00");
+        var prior = receivable(CommercialDocumentType.FACTURA_VENTA, REPORT_DATE.minusDays(1), "10.00");
+        when(fixture.documents().findAllByTiendaIdAndFecha(fixture.store().getId(), REPORT_DATE))
+                .thenReturn(List.of(current));
+        when(fixture.payments().findAllByStoreAndCreatedBetween(fixture.store().getId(), start(REPORT_DATE), end(REPORT_DATE)))
+                .thenReturn(List.of(payment(fixture, current, "40.00", start(REPORT_DATE)),
+                        payment(fixture, prior, "10.00", start(REPORT_DATE))));
+        when(fixture.openingDebts().customerCollections(fixture.store().getId(), fixture.store().getEmpresa().getId(),
+                null, start(REPORT_DATE), end(REPORT_DATE))).thenReturn(List.of(
+                        new OpeningDebtRepository.CollectedByMethod("EFECTIVO", new BigDecimal("7.00")),
+                        new OpeningDebtRepository.CollectedByMethod("TRANSFERENCIA", new BigDecimal("3.00"))));
+
+        var report = fixture.service().report(REPORT_DATE);
+        assertThat(report.salesTotal()).isEqualByComparingTo("40.00");
+        assertThat(report.salesByPaymentMethod().cash()).isEqualByComparingTo("40.00");
+        assertThat(report.collectedCurrent()).isEqualByComparingTo("40.00");
+        assertThat(report.newPending()).isZero();
+        assertThat(report.priorDebtCollected()).isEqualByComparingTo("20.00");
+        assertThat(report.pendingCollectionsByPaymentMethod().cash()).isEqualByComparingTo("17.00");
+        assertThat(report.pendingCollectionsByPaymentMethod().transfer()).isEqualByComparingTo("3.00");
+        assertThat(report.cashInflow()).isEqualByComparingTo("60.00");
+    }
+
+    @Test
+    void openingCollectionsRemainDebtCollectionsAcrossDateRangeAndWarehouseScope() {
+        var fixture = fixture();
+        var store = fixture.store();
+        when(fixture.openingDebts().customerCollections(store.getId(), store.getEmpresa().getId(), null,
+                start(REPORT_DATE), end(REPORT_DATE))).thenReturn(List.of(
+                        new OpeningDebtRepository.CollectedByMethod("TRANSFERENCIA", new BigDecimal("15"))));
+        when(fixture.openingDebts().customerCollections(store.getId(), store.getEmpresa().getId(), null,
+                start(REPORT_DATE.plusDays(1)), end(REPORT_DATE.plusDays(1)))).thenReturn(List.of(
+                        new OpeningDebtRepository.CollectedByMethod("EFECTIVO", new BigDecimal("5"))));
+        var report = fixture.service().report(REPORT_DATE, REPORT_DATE.plusDays(1));
+        assertThat(report.priorDebtCollected()).isEqualByComparingTo("20");
+        assertThat(report.pendingCollectionsByPaymentMethod().total()).isEqualByComparingTo("20");
+        assertThat(report.salesTotal()).isZero();
+        assertThat(report.collectedCurrent()).isZero();
+        assertThat(report.ticketCount()).isZero();
+        assertThat(report.invoiceCount()).isZero();
+        assertThat(report.salesByPaymentMethod().total()).isZero();
+        UUID warehouse = UUID.randomUUID();
+        assertThat(fixture.service().report(REPORT_DATE, warehouse).priorDebtCollected()).isZero();
+        verify(fixture.openingDebts()).customerCollections(store.getId(), store.getEmpresa().getId(), warehouse,
+                start(REPORT_DATE), end(REPORT_DATE));
+    }
+
     private static DocumentPayment payment(
             Fixture fixture,
             CommercialDocument document,
@@ -583,13 +633,14 @@ class DailyCommercialReportServiceTest {
         var cashMovements = mock(CashMovementRepository.class);
         var cashPositions = mock(CashPeriodPositionQueryRepository.class);
         var organization = mock(CurrentOrganization.class);
+        var openingDebts = mock(OpeningDebtRepository.class);
         when(organization.currentStore()).thenReturn(store);
         return new Fixture(
                 new DailyCommercialReportService(
                         documents, payments, refunds, relations,
-                        cashMovements, cashPositions, organization),
+                        cashMovements, cashPositions, organization, openingDebts),
                 documents, payments, refunds, relations,
-                cashMovements, cashPositions, store);
+                cashMovements, cashPositions, store, openingDebts);
     }
 
     private static Store store() {
@@ -610,6 +661,7 @@ class DailyCommercialReportServiceTest {
             DocumentRelationRepository relations,
             CashMovementRepository cashMovements,
             CashPeriodPositionQueryRepository cashPositions,
-            Store store) {
+            Store store,
+            OpeningDebtRepository openingDebts) {
     }
 }

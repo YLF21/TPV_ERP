@@ -1295,6 +1295,45 @@ class CashSessionServiceTest {
                 new BigDecimal("50.004"));
     }
 
+    @Test
+    void openingDebtWithdrawalPreservesCashPolicyBreakdownBalanceAndDocumentLink() {
+        var fixture = serviceFixture();
+        var session = CashSession.open(fixture.store.getId(), fixture.terminal.getId(), fixture.user.getId(), NOW,
+                new BigDecimal("40.00"));
+        var config = new CashStoreConfig(fixture.store.getId());
+        config.update(BigDecimal.ZERO, false, true, false, true);
+        when(fixture.configs.findById(fixture.store.getId())).thenReturn(Optional.of(config));
+        when(fixture.sessions.findByTerminalIdAndStatus(fixture.terminal.getId(), CashSessionStatus.ABIERTA))
+                .thenReturn(Optional.of(session));
+        when(fixture.movements.findAllBySesionCajaId(session.getId())).thenReturn(List.of());
+        var auth = salesAuthentication(fixture.user);
+        UUID document = UUID.randomUUID(), payment = UUID.randomUUID();
+        assertThatThrownBy(() -> fixture.service.withdrawalForOpeningDebt(fixture.terminal.getId(),
+                new CashWithdrawalRequest(new BigDecimal("10"), "Debt", List.of(), true, "manager", "secret"),
+                auth, document, payment)).hasMessageContaining("desglose");
+        assertThatThrownBy(() -> fixture.service.withdrawalForOpeningDebt(fixture.terminal.getId(),
+                new CashWithdrawalRequest(new BigDecimal("50"), "Debt",
+                        List.of(new CashDenominationCommand(new BigDecimal("50"), 1)), true, "manager", "secret"),
+                auth, document, payment)).hasMessageContaining("withdrawal_exceeds_available_cash");
+        when(fixture.operationSecurity.authorize(SaleOperationCode.CASH_MOVEMENT, "manager", "wrong", auth))
+                .thenThrow(new IllegalArgumentException("Contrasena incorrecta"));
+        var denominations = List.of(new CashDenominationCommand(new BigDecimal("10"), 1));
+        assertThatThrownBy(() -> fixture.service.withdrawalForOpeningDebt(fixture.terminal.getId(),
+                new CashWithdrawalRequest(new BigDecimal("10"), "Debt", denominations, true, "manager", "wrong"),
+                auth, document, payment)).hasMessageContaining("Contrasena");
+        verify(fixture.movements, never()).save(any(CashMovement.class));
+        fixture.service.withdrawalForOpeningDebt(fixture.terminal.getId(),
+                new CashWithdrawalRequest(new BigDecimal("10"), "Debt", denominations, true, "manager", "secret"),
+                auth, document, payment);
+        var saved = ArgumentCaptor.forClass(CashMovement.class);
+        verify(fixture.movements).save(saved.capture());
+        assertThat(saved.getValue().getDocumentId()).isEqualTo(document);
+        assertThat(saved.getValue().getDocumentoPagoId()).isEqualTo(payment);
+        assertThat(saved.getValue().getType()).isEqualTo(CashMovementType.RETIRADA);
+        assertThat(saved.getValue().totalDenominations()).isEqualByComparingTo("10");
+        verify(fixture.operationSecurity, times(2)).authorize(SaleOperationCode.CASH_MOVEMENT, "manager", "secret", auth);
+    }
+
     private static ServiceFixture serviceFixture() {
         return serviceFixture(NOW);
     }

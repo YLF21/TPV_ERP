@@ -23,6 +23,7 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 @Entity
+@org.hibernate.annotations.SQLRestriction("estado <> 'HISTORICO' and tipo not in ('APERTURA_DEUDA_CLIENTE', 'APERTURA_DEUDA_PROVEEDOR')")
 @Table(name = "documento", uniqueConstraints = @UniqueConstraint(
         columnNames = {"tienda_id", "tipo", "numero"}))
 public class CommercialDocument {

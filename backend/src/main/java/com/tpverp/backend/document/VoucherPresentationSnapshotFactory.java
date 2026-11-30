@@ -72,9 +72,9 @@ public class VoucherPresentationSnapshotFactory {
                         ? voucher.originTickets() : predecessor.originTickets())
                 : read(predecessor.printSnapshot()).traceability();
         var merged = new LinkedHashMap<String, VoucherPresentationSnapshot.TraceEntry>();
-        traceability.forEach(entry -> merged.put(entry.documentNumber(), entry));
+        traceability.forEach(entry -> merged.put(traceIdentity(entry), entry));
         var current = trace(sourceDocument);
-        merged.put(current.documentNumber(), current);
+        merged.put(traceIdentity(current), current);
         String terminalName = sourceDocument.getTerminalOrigenId() == null ? null
                 : terminals.findByIdAndTiendaId(
                                 sourceDocument.getTerminalOrigenId(), store.getId())
@@ -139,6 +139,12 @@ public class VoucherPresentationSnapshotFactory {
                             number, null, null, "ORIGEN")));
         }
         return result;
+    }
+
+    private static String traceIdentity(VoucherPresentationSnapshot.TraceEntry entry) {
+        // An imported voucher number is not a commercial-document identity, even if the text matches.
+        return ("IMPORTACION_VALE".equals(entry.operation()) ? "voucher:" : "document:")
+                + entry.documentNumber();
     }
 
     private VoucherPresentationSnapshot.TraceEntry trace(CommercialDocument document) {

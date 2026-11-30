@@ -1,0 +1,44 @@
+#requires -Version 5.1
+<#
+.SYNOPSIS
+Assembles the verified OFFLINE distribution. Does not run any bundled tool.
+.DESCRIPTION
+Use the custodian's detached CMS and the public signer pin obtained independently
+of the signature and request. No embedded key can establish its own authority.
+The output directory must not exist. Only a checked, data-free delivery is published.
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$RequestDirectory,
+    [Parameter(Mandatory)][string]$SignatureFile,
+    [Parameter(Mandatory)][ValidatePattern('\A[0-9A-Fa-f]{64}\z')][string]$TrustedSignerSha256,
+    [Parameter(Mandatory)][string]$OutputDirectory
+)
+$ErrorActionPreference='Stop'
+if ([regex]::IsMatch([IO.File]::ReadAllText($PSCommandPath), '__[A-Z][A-Z0-9_]+__')) { throw 'LAB_TEMPLATE_UNCONFIGURED' }
+Set-StrictMode -Version Latest
+Import-Module (Join-Path $PSScriptRoot 'TpvLabDistributionIO.psm1') -Force -DisableNameChecking
+$request=Resolve-LabFilePath $RequestDirectory -Directory
+$signature=Resolve-LabFilePath $SignatureFile
+$target=Resolve-LabFilePath $OutputDirectory -New
+Assert-LabOutputSeparate $target $request
+$expected=@('backend.jar','capsule.json','toolset')
+$entries=@(Get-ChildItem -LiteralPath $request -Force)
+if($entries.Count -ne $expected.Count -or @($entries|Where-Object {$_.Name -cnotin $expected}).Count -ne 0){throw 'LAB_UNEXPECTED_REQUEST_CONTENT'}
+$toolset=Join-Path $request 'toolset'
+$null=& (Join-Path $PSScriptRoot 'Test-TpvLabMaintenanceToolset.ps1') -BundleDirectory $toolset -AsObject
+$stage=New-LabStaging $target
+try {
+    $capsule=Join-Path $stage 'capsule'
+    [void](New-Item -ItemType Directory -Path $capsule)
+    Copy-LabFile (Join-Path $request 'backend.jar') (Join-Path $capsule 'backend.jar') 200MB '__BACKEND_SHA256__'
+    Copy-LabFile (Join-Path $request 'capsule.json') (Join-Path $capsule 'capsule.json') 4096
+    Copy-LabFile $signature (Join-Path $capsule 'capsule.p7s') 65536
+    $verified=& (Join-Path $PSScriptRoot 'Test-TpvLabTransferCapsule.ps1') -BundleDirectory $capsule -TrustedSignerSha256 $TrustedSignerSha256 -AsObject
+    if ($verified.Status -cne 'INSPECTED_LAB_TRANSFER_ONLY') {throw 'LAB_CAPSULE_NOT_ACCEPTED'}
+    Copy-LabToolset $toolset (Join-Path $stage 'toolset')
+    $expiry=[DateTimeOffset]::ParseExact($verified.NotAfterUtc,"yyyy-MM-dd'T'HH:mm:ss'Z'",[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::AssumeUniversal)
+    if ([DateTimeOffset]::UtcNow -ge $expiry) {throw 'LAB_CAPSULE_EXPIRED_BEFORE_PUBLICATION'}
+    [IO.Directory]::Move($stage,$target)
+} catch {throw "LAB_DISTRIBUTION_NOT_PUBLISHED (quarantine: $stage): $($_.Exception.Message)"}
+[pscustomobject]@{Status='SEALED_FOR_LAB_DISTRIBUTION';Directory=$target;ReleaseId=$verified.ReleaseId;SignerSha256=$verified.TrustedSignerSha256;NotAfterUtc=$verified.NotAfterUtc;InstallationAuthorized=$false;TransferAuthorized=$false}

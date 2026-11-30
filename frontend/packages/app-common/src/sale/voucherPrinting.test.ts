@@ -33,6 +33,13 @@ describe("voucher printing", () => {
     expect(request.lines[0]?.name).toContain("Identificador: 001-000001");
   });
 
+  it("keeps the original barcode number as the print identifier without inventing an origin ticket", () => {
+    const request = issuedVoucherPrintRequest({...voucher, code:"000012301", originTicketNumber:null}, terminal, "es");
+    expect(request.documentNumber).toBe("000012301");
+    expect(request.lines[0]?.name).not.toMatch(/Ticket de origen|null/);
+    expect(request.requireRenderedDocument).toBe(true);
+  });
+
   it("returns a retryable failure without issuing another voucher", async () => {
     const hardware = {
       printTicket: vi.fn().mockResolvedValue({

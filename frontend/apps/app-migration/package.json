@@ -1,0 +1,10 @@
+{
+  "name": "@tpverp/app-migration",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5176 --strictPort",
+    "build": "tsc -p tsconfig.json && vite build"
+  }
+}

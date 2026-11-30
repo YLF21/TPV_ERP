@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { apiProblemCode, apiRequest } from "../api/client";
 import type { UserSession } from "../types";
-import type { CustomerView, PartyForm } from "./PartyDirectoryPanel";
+import type { CustomerView, PartyForm, SupplierView } from "./PartyDirectoryPanel";
 import type { PartyContactField } from "./PartyFormFields";
 import { customerContactDrafts, customerContactRequests, newCustomerContact, type CustomerContactDraft } from "./customerContactAddresses";
 
@@ -22,6 +22,8 @@ export function useCustomerAddressBookEditor(session: UserSession, onLoaded: (cu
   const [initial, setInitial] = useState<CustomerContactDraft[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [source, setSource] = useState<CustomerView | null>(null);
+  const [supplierVersion, setSupplierVersion] = useState<number | null>(null);
+  const [supplierLoadFailed,setSupplierLoadFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const request = useRef<AbortController | null>(null);
@@ -35,9 +37,26 @@ export function useCustomerAddressBookEditor(session: UserSession, onLoaded: (cu
     setSource(customer); setDrafts(next); setInitial(next); setSelectedId(next[0].id);
   }
   function openNew(form: PartyForm) {
-    cancel(); setError(""); setSource(null);
+    cancel(); setError(""); setSource(null); setSupplierVersion(null); setSupplierLoadFailed(false);
     const next = [newCustomerContact(form)];
     setDrafts(next); setInitial(next); setSelectedId(next[0].id);
+  }
+  async function openSupplier(supplier: SupplierView, form: PartyForm, summaryOnly:boolean, onDetail:(detail:SupplierView)=>PartyForm) {
+    openNew(form);
+    const apply=(detail:SupplierView,base:PartyForm) => {
+      const entries=customerContactDrafts(detail,base);
+      setDrafts(entries);setInitial(entries);setSelectedId(entries[0].id);setSupplierVersion(detail.version ?? null);
+    };
+    if (!summaryOnly || supplier.addresses?.length) { apply(supplier,form); return; }
+    const controller=new AbortController(); request.current=controller;setBusy(true);
+    try {
+      const detail=await apiRequest<SupplierView>(`/suppliers/${encodeURIComponent(supplier.id)}`,{token:session.accessToken,signal:controller.signal});
+      if (controller.signal.aborted) return;
+      if(detail?.id!==supplier.id || !detail.addresses?.length || detail.version==null) throw new Error("INVALID_SUPPLIER_BOOK");
+      apply(detail,onDetail(detail));
+    } catch {
+      if(!controller.signal.aborted){setSupplierLoadFailed(true);setError("party.saveError");}
+    } finally {if(request.current===controller){request.current=null;setBusy(false);}}
   }
   async function refresh(customer: CustomerView, fallback: PartyForm, resetForm: boolean, useCentral = false) {
     cancel(); setBusy(true); setError("");
@@ -87,7 +106,7 @@ export function useCustomerAddressBookEditor(session: UserSession, onLoaded: (cu
     drafts, source, selectedId, selected: drafts.find(entry => entry.id === selectedId) ?? drafts[0],
     busy, error, status: source?.addressSyncStatus,
     dirty: JSON.stringify(customerContactRequests(drafts)) !== JSON.stringify(customerContactRequests(initial)),
-    select: setSelectedId, change, applyAddress, add, makeDefault, removeSelected, openNew, openExisting, cancel,
+    select: setSelectedId, change, applyAddress, add, makeDefault, removeSelected, openNew, openExisting, openSupplier, supplierVersion, supplierLoadFailed, cancel,
     reload: (form: PartyForm, useCentral = false) => source ? refresh(source, form, false, useCentral) : Promise.resolve(),
   };
 }

@@ -76,7 +76,10 @@ public class VoucherPrintService {
         return new PrintedVoucher(
                 voucher.code(), voucher.familyIdentifier(),
                 voucher.initialAmount(), voucher.createdAt(), voucher.expiresOn(),
-                traceability.get(traceability.size() - 1).documentNumber(),
+                traceability.stream()
+                        .filter(entry -> !"IMPORTACION_VALE".equals(entry.operation()))
+                        .reduce((previous, current) -> current)
+                        .map(TraceView::documentNumber).orElse(null),
                 traceability,
                 snapshot.observations(),
                 new RenderedContent("application/pdf",
@@ -138,7 +141,7 @@ public class VoucherPrintService {
                 .sorted(Comparator.comparing(
                         VoucherPresentationSnapshot.TraceEntry::documentDate,
                         Comparator.nullsLast(Comparator.reverseOrder())))
-                .map(VoucherPresentationSnapshot.TraceEntry::documentNumber)
+                .map(VoucherPrintService::traceDocumentLabel)
                 .filter(value -> value != null && !value.isBlank())
                 .distinct()
                 .toList();
@@ -148,7 +151,7 @@ public class VoucherPrintService {
         var trace = root.putArray("traceability");
         snapshot.traceability().forEach(entry -> {
             var node = trace.addObject();
-            node.put("documentNumber", entry.documentNumber());
+            node.put("documentNumber", traceDocumentLabel(entry));
             putNullable(node, "documentType",
                     documentTypeLabel(entry.documentType()));
             putNullable(node, "documentDate",
@@ -197,10 +200,17 @@ public class VoucherPrintService {
         else node.put(name, value.trim());
     }
 
+    private static String traceDocumentLabel(VoucherPresentationSnapshot.TraceEntry entry) {
+        // The imported voucher itself is evidence, not an invented sale/ticket.
+        return "IMPORTACION_VALE".equals(entry.operation())
+                ? "Vale importado: " + entry.documentNumber() : entry.documentNumber();
+    }
+
     private static String operationLabel(String value) {
         return switch (value) {
             case "EMISION" -> "Emisi\u00f3n";
             case "CONSUMO_PARCIAL" -> "Consumo parcial y renovaci\u00f3n";
+            case "IMPORTACION_VALE" -> "Importaci\u00f3n de vale";
             default -> value;
         };
     }

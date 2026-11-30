@@ -1,0 +1,132 @@
+#requires -Version 5.1
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+if ([regex]::IsMatch([IO.File]::ReadAllText($PSCommandPath), '__[A-Z][A-Z0-9_]+__')) { throw 'LAB_TEMPLATE_UNCONFIGURED' }
+
+function Resolve-LabFilePath([string]$Path,[switch]$Directory,[switch]$New) {
+    if ([Environment]::OSVersion.Platform -ne 'Win32NT') { throw 'LAB_WINDOWS_REQUIRED' }
+    $p = $Path.Replace('/','\')
+    if ($p -notmatch '\A[A-Za-z]:\\[^:<>"|?*\x00-\x1f]+\z' -or $p.Length -gt 235 -or
+        $p -ne [IO.Path]::GetFullPath($p) -or $p.EndsWith('\')) { throw 'LAB_EXPLICIT_LOCAL_PATH_REQUIRED' }
+    $root = [IO.Path]::GetPathRoot($p)
+    if ([IO.DriveInfo]::new($root).DriveType -ne [IO.DriveType]::Fixed) { throw 'LAB_FIXED_DRIVE_REQUIRED' }
+    $cursor = $root
+    foreach ($part in $p.Substring(3).Split('\')) {
+        if (!$part -or $part -match '^[.]{1,2}$|[ .]$|^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])([.]|$)') {throw 'LAB_AMBIGUOUS_PATH'}
+        $cursor = Join-Path $cursor $part
+        $last = $cursor -eq $p
+        if ($last -and $New) {
+            if (Get-Item -LiteralPath $cursor -Force -ErrorAction SilentlyContinue) { throw 'LAB_TARGET_ALREADY_EXISTS' }
+            continue
+        }
+        $entry = Get-Item -LiteralPath $cursor -Force
+        if (($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            $entry.PSIsContainer -ne ((!$last) -or $Directory.IsPresent)) {throw 'LAB_PATH_TYPE_OR_REPARSE'}
+    }
+    return $p
+}
+
+function Assert-LabOutputSeparate([string]$Target,[string]$InputRoot) {
+    # Paths have already passed Resolve-LabFilePath. Compare complete segments.
+    if ($Target.Equals($InputRoot,[StringComparison]::OrdinalIgnoreCase) -or
+        $Target.StartsWith(($InputRoot+'\'),[StringComparison]::OrdinalIgnoreCase)) {
+        throw 'LAB_OUTPUT_OVERLAPS_INPUT'
+    }
+    # NTFS 8.3 aliases do not compare equal lexically; compare directory identities too.
+    if (!('TpvDistribution.DirectoryIdentityV1' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+namespace TpvDistribution {
+ public static class DirectoryIdentityV1 {
+  [StructLayout(LayoutKind.Sequential)] struct Info {
+   public uint Attributes; public System.Runtime.InteropServices.ComTypes.FILETIME Created, Accessed, Written;
+   public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+  }
+  [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern SafeFileHandle CreateFileW(string path,uint access,uint share,IntPtr sa,uint disp,uint flags,IntPtr template);
+  [DllImport("kernel32.dll",SetLastError=true)] static extern bool GetFileInformationByHandle(SafeFileHandle file,out Info info);
+  public static string Read(string path) {
+   using (var h=CreateFileW(path,0,7,IntPtr.Zero,3,0x02000000,IntPtr.Zero)) {
+    Info i; if(h.IsInvalid || !GetFileInformationByHandle(h,out i)) throw new Win32Exception();
+    return string.Format("{0:X8}:{1:X8}{2:X8}",i.Volume,i.IndexHigh,i.IndexLow);
+   }
+  }
+ }
+}
+'@
+    }
+    $inputIdentity=[TpvDistribution.DirectoryIdentityV1]::Read($InputRoot)
+    for ($parent=[IO.Directory]::GetParent($Target); $null -ne $parent; $parent=$parent.Parent) {
+        if ([TpvDistribution.DirectoryIdentityV1]::Read($parent.FullName) -ceq $inputIdentity) {
+            throw 'LAB_OUTPUT_OVERLAPS_INPUT'
+        }
+    }
+}
+
+function New-LabStaging([string]$Target) {
+    $targetPath = Resolve-LabFilePath $Target -New
+    $dir = Join-Path ([IO.Path]::GetDirectoryName($targetPath)) ('lab-staging-'+[Guid]::NewGuid().ToString('N'))
+    # Create a private, exclusive staging directory on the same volume. Never
+    # overwrite/resume partial delivery or publish by copying over a target.
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $sddl = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;$($identity.Value))"
+    if (!('TpvDistribution.PrivateDirectoryV1' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+namespace TpvDistribution {
+ public static class PrivateDirectoryV1 {
+  [StructLayout(LayoutKind.Sequential)] struct SecurityAttributes { public int Length; public IntPtr Descriptor; public int Inherit; }
+  [DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(string text,uint revision,out IntPtr descriptor,IntPtr size);
+  [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool CreateDirectoryW(string path,ref SecurityAttributes security);
+  [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr memory);
+  public static void Create(string path,string sddl) {
+   IntPtr desc; if(!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl,1,out desc,IntPtr.Zero)) throw new Win32Exception();
+   try { var sa=new SecurityAttributes{Length=Marshal.SizeOf(typeof(SecurityAttributes)),Descriptor=desc};
+    if(!CreateDirectoryW(path,ref sa)) throw new Win32Exception();
+   } finally { LocalFree(desc); }
+  }
+ }
+}
+'@
+    }
+    [TpvDistribution.PrivateDirectoryV1]::Create($dir,$sddl)
+    return $dir
+}
+
+function Copy-LabFile([string]$Source,[string]$Destination,[long]$MaxBytes,[string]$ExpectedHash='') {
+    $src = Resolve-LabFilePath $Source
+    $dst = Resolve-LabFilePath $Destination -New
+    $input = [IO.File]::Open($src,'Open','Read','Read')
+    try {
+        if($input.Length -lt 1 -or $input.Length -gt $MaxBytes) {throw 'LAB_PAYLOAD_SIZE_REJECTED'}
+        $output = [IO.File]::Open($dst,'CreateNew','Write','None')
+        try { $input.CopyTo($output); $output.Flush($true) } finally { $output.Dispose() }
+    } finally { $input.Dispose() }
+    if ($ExpectedHash -and (Get-FileHash -Algorithm SHA256 -LiteralPath $dst).Hash -cne $ExpectedHash) {
+        throw 'LAB_PAYLOAD_HASH_MISMATCH'
+    }
+}
+
+function Copy-LabToolset([string]$From,[string]$To) {
+    $manifest = 'maintenance-tools.sha256.json'
+    # Use only this reviewed inventory, from the immutable __BUILD_LABEL__ release support.
+    $pin = '__TOOLSET_SHA256__'
+    [void](Resolve-LabFilePath $From -Directory)
+    [void](Resolve-LabFilePath $To -New)
+    [void](New-Item -ItemType Directory -Path $To)
+    Copy-LabFile (Join-Path $From $manifest) (Join-Path $To $manifest) 65536 $pin
+    $list = (Get-Content -LiteralPath (Join-Path $To $manifest) -Encoding UTF8 -Raw | ConvertFrom-Json).PSObject.Properties
+    $toolDir = Join-Path $To 'tools'
+    [void](New-Item -ItemType Directory -Path $toolDir)
+    foreach ($file in $list) {
+        if ($file.Name -cnotmatch '\A[A-Za-z0-9-]+[.](ps1|psm1)\z' -or $file.Value -cnotmatch '\A[0-9A-F]{64}\z') { throw 'LAB_TOOL_INVENTORY_INVALID' }
+        Copy-LabFile (Join-Path (Join-Path $From 'tools') $file.Name) (Join-Path $toolDir $file.Name) 4MB $file.Value
+    }
+    [void](& (Join-Path $PSScriptRoot 'Test-TpvLabMaintenanceToolset.ps1') -BundleDirectory $To -AsObject)
+}
+Export-ModuleMember -Function Resolve-LabFilePath,Assert-LabOutputSeparate,New-LabStaging,Copy-LabFile,Copy-LabToolset

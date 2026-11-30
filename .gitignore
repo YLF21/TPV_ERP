@@ -11,6 +11,16 @@ frontend-saas/vite-cache/
 frontend/**/target/
 output/
 payment-terminal-bridge/**/target/
+tools/data-migrator/target/
+# Per-installation QA and original-copy assertions are local, not release sources.
+/tools/lab-maintenance/
+/frontend/.playwright-cli/
+/tools/data-migrator/src/test/java/com/tpverp/tools/migration/*RealArchiveTest.java
+/tools/data-migrator/VALIDATION.md
+/tools/data-migrator/VALIDATION_COLUMNS.md
+/tools/data-migrator/VALIDATION_INITIAL_LOAD.md
+/tools/data-migrator/VALIDATION_DEMO_DURATION.md
+/tools/data-migrator/READINESS_IMPROVEMENTS.md
 /target/
 
 # Local developer and tool artifacts

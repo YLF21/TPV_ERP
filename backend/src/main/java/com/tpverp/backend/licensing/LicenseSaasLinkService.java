@@ -271,7 +271,9 @@ public class LicenseSaasLinkService {
                 SpanishTaxId.normalize(response.companyTaxId()),
                 response.companyName(),
                 response.companyAddress()));
-        var store = stores.save(new Store(
+        // The JDBC bootstrap must see both JPA inserts in this transaction.
+        // Flushing synchronizes them without committing the initial provisioning.
+        var store = stores.saveAndFlush(new Store(
                 company,
                 response.storeCode(),
                 response.storeName(),

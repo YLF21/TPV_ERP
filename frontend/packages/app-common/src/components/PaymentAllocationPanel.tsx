@@ -2,6 +2,7 @@ import { WindowCloseButton } from "./WindowCloseButton";
 import { DialogDismissButton } from "./DialogDismissButton";
 import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { ArrowElbowDownLeft, Backspace } from "@phosphor-icons/react";
+import { ApiError } from "../api/client";
 import { createTranslator } from "../i18n/LocalizedMessages";
 import { localizePaymentDiagnostic } from "../i18n/PaymentMessages";
 import {
@@ -54,7 +55,7 @@ type AddOptions = {
 export type VoucherLookup = {
   code: string;
   balance: number | string;
-  status: "ACTIVE" | "CONSUMED" | "INVALIDATED";
+  status: "ACTIVE" | "CONSUMED" | "INVALIDATED" | "EXPIRED";
 };
 
 type Props = {
@@ -135,9 +136,9 @@ const labels = {
     clear: "Eliminar pagos", customerRequired: "Selecciona un cliente para dejar el ticket pendiente",
     referenceRequired: "Este método requiere Nº Documento", invalid: "Introduce un importe válido",
     scannerIgnored: "Código de barras ignorado durante el cobro",
-    voucherCode: "CÓDIGO DE VALE", voucherCodeRequired: "Introduce el código del vale",
-    voucherNotFound: "Vale no encontrado", voucherConsumed: "Este vale ya fue consumido",
-    voucherInvalidated: "Este vale está invalidado", voucherNoBalance: "Este vale no tiene saldo disponible",
+    voucherCode: "CÓDIGO DE VALE", voucherCodeRequired: "Escanea o introduce el código único del vale", voucherNumberHint: "Código único del vale",
+    voucherNotFound: "Vale no encontrado. Escanea el código de barras del vale o introduce su código único.", voucherConsumed: "Este vale ya fue consumido",
+    voucherExpired: "Este vale ha caducado", voucherInvalidated: "Este vale está invalidado", voucherNoBalance: "Este vale no tiene saldo disponible",
     voucherLookupFailed: "No se pudo consultar el vale. Inténtalo de nuevo",
     voucherOnlyRefund: "Este ticket regalo solo puede devolverse mediante un vale.",
     voucherOnlyRefundWithMember: "Este ticket regalo admite un vale o un abono al saldo del miembro comprador del ticket original.",
@@ -154,9 +155,9 @@ const labels = {
     clear: "Clear payments", customerRequired: "Select a customer before leaving the ticket pending",
     referenceRequired: "This method requires a document number", invalid: "Enter a valid amount",
     scannerIgnored: "Barcode ignored during checkout",
-    voucherCode: "VOUCHER CODE", voucherCodeRequired: "Enter the voucher code",
-    voucherNotFound: "Voucher not found", voucherConsumed: "This voucher has already been used",
-    voucherInvalidated: "This voucher is invalidated", voucherNoBalance: "This voucher has no available balance",
+    voucherCode: "VOUCHER CODE", voucherCodeRequired: "Scan or enter the unique voucher code", voucherNumberHint: "Unique voucher code",
+    voucherNotFound: "Voucher not found. Scan the voucher barcode or enter its unique code.", voucherConsumed: "This voucher has already been used",
+    voucherExpired: "This voucher has expired", voucherInvalidated: "This voucher is invalidated", voucherNoBalance: "This voucher has no available balance",
     voucherLookupFailed: "The voucher could not be checked. Try again",
     voucherOnlyRefund: "This gift receipt can only be refunded as a voucher.",
     voucherOnlyRefundWithMember: "This gift receipt accepts a voucher or a credit to the original buyer's member balance.",
@@ -173,9 +174,9 @@ const labels = {
     clear: "清除付款", customerRequired: "挂账前请选择客户",
     referenceRequired: "此方式需要单据号", invalid: "请输入有效金额",
     scannerIgnored: "收款期间已忽略条码",
-    voucherCode: "代金券代码", voucherCodeRequired: "请输入代金券代码",
-    voucherNotFound: "未找到代金券", voucherConsumed: "该代金券已使用",
-    voucherInvalidated: "该代金券已作废", voucherNoBalance: "该代金券无可用余额",
+    voucherCode: "代金券代码", voucherCodeRequired: "请扫描或输入代金券唯一编码", voucherNumberHint: "代金券唯一编码",
+    voucherNotFound: "未找到代金券。请扫描代金券条形码或输入其唯一编码。", voucherConsumed: "该代金券已使用",
+    voucherExpired: "该代金券已过期", voucherInvalidated: "该代金券已作废", voucherNoBalance: "该代金券无可用余额",
     voucherLookupFailed: "无法查询代金券，请重试",
     voucherOnlyRefund: "礼品小票退货只能退还为代金券。",
     voucherOnlyRefundWithMember: "礼品小票可以退还代金券，或记入原购买会员的余额。",
@@ -648,7 +649,7 @@ export function PaymentAllocationPanel({
         : listedVoucher
           ? { ...listedVoucher, status: "ACTIVE" as const }
           : null;
-      if (!resolved) {
+      if (!resolved || resolved.code.toUpperCase() !== requestedCode.toUpperCase()) {
         setValidation(copy.voucherNotFound);
         return;
       }
@@ -658,6 +659,10 @@ export function PaymentAllocationPanel({
       }
       if (resolved.status === "INVALIDATED") {
         setValidation(copy.voucherInvalidated);
+        return;
+      }
+      if (resolved.status !== "ACTIVE") {
+        setValidation(resolved.status === "EXPIRED" ? copy.voucherExpired : copy.voucherLookupFailed);
         return;
       }
       const balanceCents = Math.round(Number(resolved.balance) * 100);
@@ -678,8 +683,10 @@ export function PaymentAllocationPanel({
       setReference("");
       setComment("");
       setFocusAmountAfterSubmit(true);
-    } catch {
-      setValidation(copy.voucherLookupFailed);
+    } catch (error) {
+      const detail = error instanceof ApiError && error.status === 400 && error.problem?.code === "VALIDATION_ERROR"
+        ? error.problem.detail : undefined;
+      setValidation(typeof detail === "string" && detail.trim() ? detail : copy.voucherLookupFailed);
     } finally {
       voucherResolveGuardRef.current = false;
       setVoucherResolving(false);
@@ -970,7 +977,7 @@ export function PaymentAllocationPanel({
             </label>
             <div className={`sale-checkout-meta${selectedMethod === "VOUCHER" ? " has-voucher" : ""}${selectedMethod === "TRANSFER" && transferDateEnabled && !refund ? " has-transfer-date" : ""}${!commentEnabled ? " no-comment" : ""}`}>
               {selectedMethod === "VOUCHER" && !refund && <label><span>{copy.voucherCode}</span>
-                <input ref={voucherCodeRef} id="checkout-voucher-code" autoComplete="off"
+                <input ref={voucherCodeRef} id="checkout-voucher-code" autoComplete="off" placeholder={copy.voucherNumberHint} title={copy.voucherNumberHint}
                   data-touch-keyboard="off" onFocus={() => setTouchField("voucher")}
                   value={voucherCode}
                   disabled={entryLocked}

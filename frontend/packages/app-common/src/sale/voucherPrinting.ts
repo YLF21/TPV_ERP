@@ -14,7 +14,7 @@ export type IssuedVoucherPrintSnapshot = {
   amount: number | string;
   issuedAt: string;
   expiresOn?: string | null;
-  originTicketNumber: string;
+  originTicketNumber: string | null;
   traceability?: Array<{
     documentNumber: string;
     documentType?: string | null;
@@ -48,6 +48,7 @@ export function issuedVoucherPrintRequest(
   const identifier = voucher.familyIdentifier
     ? `\n${text.identifier}: ${voucher.familyIdentifier}`
     : "";
+  const origin = voucher.originTicketNumber ? `\n${text.origin}: ${voucher.originTicketNumber}` : "";
   return {
     requireRenderedDocument: true,
     documentNumber: voucher.code,
@@ -55,7 +56,7 @@ export function issuedVoucherPrintRequest(
     terminalCode: terminal.terminalCode,
     issuedAt: voucher.issuedAt,
     lines: [{
-      name: `${text.title}${identifier}\n${text.origin}: ${voucher.originTicketNumber}${expiration}`,
+      name: `${text.title}${identifier}${origin}${expiration}`,
       quantity: 1,
       price: amount,
       total: amount,

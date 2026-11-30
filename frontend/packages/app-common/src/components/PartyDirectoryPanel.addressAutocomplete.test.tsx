@@ -93,7 +93,8 @@ function assertPreserved(body: Record<string, unknown>, kind: Kind, address: typ
   if (kind === "suppliers") {
     expect(body).toMatchObject({ legalName: supplier.legalName, tradeName: supplier.tradeName, documentType: supplier.documentType,
       documentNumber: supplier.documentNumber, address, phone: supplier.phone, email: supplier.email, notes: supplier.notes });
-    expect(body).not.toHaveProperty("addresses");
+    expect(body.addresses).toEqual([expect.objectContaining({address,phone:supplier.phone,email:supplier.email,notes:supplier.notes})]);
+    expect(body.expectedVersion).toBe(4);
     expect(body).not.toHaveProperty("isMember");
   } else {
     // The immutable customer identity is selected by the PUT route; the address

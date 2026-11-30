@@ -1,0 +1,190 @@
+#requires -Version 5.1
+<#
+Standalone tests, no Pester/install/network/certificate-store dependency.
+Run with powershell.exe -NoProfile -File <this-file> and pwsh -NoProfile -File ...
+All certificates and private keys are ephemeral, never imported in a store.
+Positive integration test is explicitly opt-in: TPV_QA_BUILD_JAR must identify the
+immutable QA __BUILD_LABEL__ JAR. It is not included in source control and its hash is never
+overridden. A signed temporary test fixture is destroyed at the end.
+Without that opt-in the valid-signature test MUST reach and fail the fixed hash
+gate; this is not reported as a successful positive end-to-end admission.
+#>
+[CmdletBinding()]
+param()
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+if ([regex]::IsMatch([IO.File]::ReadAllText($PSCommandPath), '__[A-Z][A-Z0-9_]+__')) { throw 'LAB_TEMPLATE_UNCONFIGURED' }
+Add-Type -AssemblyName System.Security
+$validator = Join-Path $PSScriptRoot 'Test-TpvLabTransferCapsule.ps1'
+$utf8 = [Text.UTF8Encoding]::new($false, $true)
+$tempParent = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
+$testRoot = Join-Path $tempParent ('tpv-capsule-tests-' + [Guid]::NewGuid().ToString('N'))
+$bundle = Join-Path $testRoot 'bundle'
+$null = New-Item -ItemType Directory -Path $bundle
+$owned = [Collections.Generic.List[IDisposable]]::new()
+$passed = 0
+$skipped = 0
+$failed = [Collections.Generic.List[string]]::new()
+function New-TestSigner([int] $Bits = 3072, [bool] $CodeSigning = $true, [int] $StartHours = -24, [int] $EndHours = 24) {
+    $rsa = [Security.Cryptography.RSACng]::new($Bits)
+    $owned.Add($rsa)
+    $request = [Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=Ephemeral QA fixture only', $rsa,
+        [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+    if ($CodeSigning) {
+        $oids = [Security.Cryptography.OidCollection]::new()
+        $null = $oids.Add([Security.Cryptography.Oid]::new('1.3.6.1.5.5.7.3.3'))
+        $request.CertificateExtensions.Add([Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($oids, $true))
+    }
+    $cert = $request.CreateSelfSigned([DateTimeOffset]::UtcNow.AddHours($StartHours), [DateTimeOffset]::UtcNow.AddHours($EndHours))
+    $owned.Add($cert)
+    return $cert
+}
+function Get-TestPin($Certificate) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($sha.ComputeHash($Certificate.RawData)).Replace('-', '') }
+    finally { $sha.Dispose() }
+}
+function Get-TestManifest([int] $StartHours = -1, [int] $EndHours = 1) {
+    $before = [DateTime]::UtcNow.AddHours($StartHours).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
+    $after = [DateTime]::UtcNow.AddHours($EndHours).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
+    return '{"format":"ES_POS_LAB_TRANSFER_V1","purpose":"LAB_TRANSFER_ONLY","releaseId":"__RELEASE_ID__","schema":"__SCHEMA_VERSION__","sequence":__RELEASE_SEQUENCE__,"runtimeClass":"REAL","capability":"DUAL","storeCode":"__STORE_CODE__","serverCode":"__SERVER_CODE__","installationId":"__INSTALLATION_ID__","sourceVmId":"__SOURCE_VM_ID__","destinationVmId":"__DESTINATION_VM_ID__","backendSha256":"__BACKEND_SHA256__","toolsetSha256":"__TOOLSET_SHA256__","saasLabOrigin":"__SAAS_LAB_ORIGIN__","saasStoreId":"__SAAS_STORE_ID__","notBeforeUtc":"' + $before + '","notAfterUtc":"' + $after + '"}'
+}
+function Write-TestSignature([string] $Json, $Certificate, [bool] $Detached = $true, [string] $Digest = '2.16.840.1.101.3.4.2.1', [bool] $Twice = $false) {
+    $bytes = $utf8.GetBytes($Json)
+    [IO.File]::WriteAllBytes((Join-Path $bundle 'capsule.json'), $bytes)
+    $cms = [Security.Cryptography.Pkcs.SignedCms]::new([Security.Cryptography.Pkcs.ContentInfo]::new($bytes), $Detached)
+    $signer = [Security.Cryptography.Pkcs.CmsSigner]::new($Certificate)
+    $signer.IncludeOption = [Security.Cryptography.X509Certificates.X509IncludeOption]::EndCertOnly
+    $signer.DigestAlgorithm = [Security.Cryptography.Oid]::new($Digest)
+    $cms.ComputeSignature($signer)
+    if ($Twice) { $cms.ComputeSignature($signer) }
+    [IO.File]::WriteAllBytes((Join-Path $bundle 'capsule.p7s'), $cms.Encode())
+}
+function Reset-TestCapsule {
+    foreach ($entry in @(Get-ChildItem -LiteralPath $bundle -Force)) {
+        if ($entry.PSIsContainer) { [IO.Directory]::Delete($entry.FullName) } else { [IO.File]::Delete($entry.FullName) }
+    }
+    [IO.File]::WriteAllBytes((Join-Path $bundle 'backend.jar'), [byte[]]@(1, 2, 3))
+    Write-TestSignature (Get-TestManifest) $goodCert
+}
+function Assert-Rejected([string] $Name, [string] $Stage, [scriptblock] $Arrange, [string] $Pin = $goodPin, [string] $Path = $bundle) {
+    try {
+        Reset-TestCapsule
+        & $Arrange
+        $caught = $null
+        try { $null = & $validator -BundleDirectory $Path -TrustedSignerSha256 $Pin -AsObject } catch { $caught = $_.Exception.Message }
+        if ($null -eq $caught -or -not $caught.Contains("[$Stage]")) { throw "Expected [$Stage], received: $caught" }
+        $script:passed++
+        Write-Output "PASS $Name"
+    } catch {
+        $failed.Add("${Name}: $($_.Exception.Message)")
+        Write-Output "FAIL ${Name}: $($_.Exception.Message)"
+    }
+}
+try {
+    $goodCert = New-TestSigner
+    $goodPin = Get-TestPin $goodCert
+    Assert-Rejected 'valid ephemeral signature reaches immutable hash gate' 'HASH' {}
+    Assert-Rejected 'out-of-band pin required' 'PIN' {} ('0' * 64)
+    Assert-Rejected 'invalid pin representation' 'PIN' {} 'short'
+    Assert-Rejected 'identity mismatch signed by pinned signer' 'CANONICAL' { Write-TestSignature ((Get-TestManifest).Replace('"__STORE_CODE__"', '"__OTHER_STORE_CODE__"')) $goodCert }
+    Assert-Rejected 'wrong destination VM' 'CANONICAL' { Write-TestSignature ((Get-TestManifest).Replace('__DESTINATION_VM_ID__', '__OTHER_DESTINATION_VM_ID_2__')) $goodCert }
+    Assert-Rejected 'wrong runtime class' 'CANONICAL' { Write-TestSignature ((Get-TestManifest).Replace('"REAL"', '"SANDBOX"')) $goodCert }
+    Assert-Rejected 'wrong release sequence' 'CANONICAL' { Write-TestSignature ((Get-TestManifest).Replace('"sequence":__RELEASE_SEQUENCE__', '"sequence":__OTHER_RELEASE_SEQUENCE__')) $goodCert }
+    Assert-Rejected 'wrong capability' 'CANONICAL' { Write-TestSignature ((Get-TestManifest).Replace('"DUAL"', '"VERIFACTU_ONLY"')) $goodCert }
+    Assert-Rejected 'external hash cannot replace fixed __BUILD_LABEL__ hash' 'CANONICAL' { Write-TestSignature ((Get-TestManifest).Replace('__BACKEND_SHA256__', ('0' * 64))) $goodCert }
+    Assert-Rejected 'wrong external toolset hash' 'CANONICAL' { Write-TestSignature ((Get-TestManifest).Replace('__TOOLSET_SHA256__', ('0' * 64))) $goodCert }
+    Assert-Rejected 'wrong SaaS laboratory origin' 'CANONICAL' { Write-TestSignature ((Get-TestManifest).Replace('__SAAS_LAB_ORIGIN__', '__OTHER_SAAS_LAB_ORIGIN__')) $goodCert }
+    Assert-Rejected 'wrong SaaS store identity' 'CANONICAL' { Write-TestSignature ((Get-TestManifest).Replace('__SAAS_STORE_ID__', '__OTHER_SAAS_STORE_ID__')) $goodCert }
+    Assert-Rejected 'duplicate JSON field' 'CANONICAL' { Write-TestSignature ((Get-TestManifest).Replace('"sequence":__RELEASE_SEQUENCE__', '"sequence":__RELEASE_SEQUENCE__,"sequence":__RELEASE_SEQUENCE__')) $goodCert }
+    Assert-Rejected 'unknown JSON field' 'CANONICAL' { Write-TestSignature ((Get-TestManifest).Replace('"sequence":__RELEASE_SEQUENCE__', '"sequence":__RELEASE_SEQUENCE__,"extra":true')) $goodCert }
+    Assert-Rejected 'noncanonical trailing newline' 'CANONICAL' { Write-TestSignature ((Get-TestManifest) + "`n") $goodCert }
+    Assert-Rejected 'UTF8 BOM forbidden' 'CANONICAL' {
+        $bytes = [byte[]]@(239,187,191) + $utf8.GetBytes((Get-TestManifest))
+        [IO.File]::WriteAllBytes((Join-Path $bundle 'capsule.json'), $bytes)
+    }
+    Assert-Rejected 'expired capsule' 'WINDOW' { Write-TestSignature (Get-TestManifest -StartHours -3 -EndHours -1) $goodCert }
+    Assert-Rejected 'future capsule' 'WINDOW' { Write-TestSignature (Get-TestManifest -StartHours 1 -EndHours 2) $goodCert }
+    Assert-Rejected 'excessive validity window' 'WINDOW' { Write-TestSignature (Get-TestManifest -StartHours -1 -EndHours 49) $goodCert }
+    Assert-Rejected 'reversed validity window' 'WINDOW' { Write-TestSignature (Get-TestManifest -StartHours 1 -EndHours -1) $goodCert }
+    Assert-Rejected 'altered signed content still canonical' 'CMS' {
+        [IO.File]::WriteAllBytes((Join-Path $bundle 'capsule.json'), $utf8.GetBytes((Get-TestManifest -StartHours -2)))
+    }
+    Assert-Rejected 'corrupted signature' 'CMS' {
+        $file = Join-Path $bundle 'capsule.p7s'
+        $bytes = [IO.File]::ReadAllBytes($file); $bytes[$bytes.Length - 1] = $bytes[$bytes.Length - 1] -bxor 1
+        [IO.File]::WriteAllBytes($file, $bytes)
+    }
+    Assert-Rejected 'attached CMS forbidden' 'CMS' { Write-TestSignature (Get-TestManifest) $goodCert -Detached $false }
+    Assert-Rejected 'multiple signers forbidden' 'CMS' { Write-TestSignature (Get-TestManifest) $goodCert -Twice $true }
+    Assert-Rejected 'SHA1 forbidden' 'CMS' { Write-TestSignature (Get-TestManifest) $goodCert -Digest '1.3.14.3.2.26' }
+    Assert-Rejected 'CMS trailing bytes forbidden' 'CMS' {
+        $file = Join-Path $bundle 'capsule.p7s'; [IO.File]::WriteAllBytes($file, ([IO.File]::ReadAllBytes($file) + [byte]0))
+    }
+    $weakCert = New-TestSigner -Bits 2048
+    Assert-Rejected 'RSA 2048 forbidden even with matching pin' 'CERT' { Write-TestSignature (Get-TestManifest) $weakCert } (Get-TestPin $weakCert)
+    $noEkuCert = New-TestSigner -CodeSigning $false
+    Assert-Rejected 'missing code signing EKU' 'CERT' { Write-TestSignature (Get-TestManifest) $noEkuCert } (Get-TestPin $noEkuCert)
+    $expiredCert = New-TestSigner -StartHours -72 -EndHours -48
+    Assert-Rejected 'expired pinned certificate' 'CERT' { Write-TestSignature (Get-TestManifest) $expiredCert } (Get-TestPin $expiredCert)
+    $futureCert = New-TestSigner -StartHours 1 -EndHours 24
+    Assert-Rejected 'future pinned certificate' 'CERT' { Write-TestSignature (Get-TestManifest) $futureCert } (Get-TestPin $futureCert)
+    $shortCert = New-TestSigner -StartHours -24 -EndHours 1
+    Assert-Rejected 'certificate must cover whole capsule window' 'CERT' { Write-TestSignature (Get-TestManifest -EndHours 2) $shortCert } (Get-TestPin $shortCert)
+    Assert-Rejected 'extra file forbidden' 'PATH' { [IO.File]::WriteAllText((Join-Path $bundle 'root.cer'), 'untrusted', $utf8) }
+    Assert-Rejected 'extra directory forbidden' 'PATH' { $null = New-Item -ItemType Directory -Path (Join-Path $bundle 'extra') }
+    Assert-Rejected 'missing signature' 'PATH' { [IO.File]::Delete((Join-Path $bundle 'capsule.p7s')) }
+    Assert-Rejected 'directory disguised as backend' 'PATH' {
+        [IO.File]::Delete((Join-Path $bundle 'backend.jar')); $null = New-Item -ItemType Directory -Path (Join-Path $bundle 'backend.jar')
+    }
+    Assert-Rejected 'oversized manifest rejected before parsing' 'SIZE' { [IO.File]::WriteAllBytes((Join-Path $bundle 'capsule.json'), (New-Object byte[] 4097)) }
+    Assert-Rejected 'oversized signature rejected before decoding' 'SIZE' { [IO.File]::WriteAllBytes((Join-Path $bundle 'capsule.p7s'), (New-Object byte[] 65537)) }
+    Assert-Rejected 'oversized JAR rejected before reading' 'SIZE' {
+        $file = [IO.File]::OpenWrite((Join-Path $bundle 'backend.jar')); try { $file.SetLength(1GB + 1) } finally { $file.Dispose() }
+    }
+    Assert-Rejected 'ADS forbidden' 'PATH' { Set-Content -LiteralPath (Join-Path $bundle 'backend.jar') -Stream unexpected -Value 'extra' }
+    Assert-Rejected 'hardlinks forbidden' 'PATH' {
+        $outside = Join-Path $testRoot 'hardlink-target'
+        [IO.File]::WriteAllText($outside, 'target')
+        [IO.File]::Delete((Join-Path $bundle 'backend.jar'))
+        $null = New-Item -ItemType HardLink -Path (Join-Path $bundle 'backend.jar') -Target $outside
+    }
+    Assert-Rejected 'relative path forbidden' 'PATH' {} $goodPin '.\bundle'
+    Assert-Rejected 'UNC forbidden before network access' 'PATH' {} $goodPin '\\invalid-host\share\bundle'
+    Assert-Rejected 'dot traversal forbidden' 'PATH' {} $goodPin ($bundle + '\..\bundle')
+    Assert-Rejected 'trailing-dot alias forbidden' 'PATH' {} $goodPin ($bundle + '.')
+    $junction = Join-Path $testRoot 'junction'
+    try {
+        Assert-Rejected 'reparse directory forbidden' 'PATH' {
+            $null = New-Item -ItemType Junction -Path $junction -Target $bundle
+        } $goodPin $junction
+    } finally {
+        # Delete only the junction itself; never recurse through it.
+        if ([IO.Directory]::Exists($junction)) { [IO.Directory]::Delete($junction) }
+    }
+    if ($env:TPV_QA_BUILD_JAR) {
+        try {
+            Reset-TestCapsule
+            # The production verifier still hashes and pins this exact file.
+            Copy-Item -LiteralPath $env:TPV_QA_BUILD_JAR -Destination (Join-Path $bundle 'backend.jar') -Force
+            $result = & $validator -BundleDirectory $bundle -TrustedSignerSha256 $goodPin -AsObject
+            if ($result.Status -cne 'INSPECTED_LAB_TRANSFER_ONLY' -or $result.InstallationAuthorized -or $result.TransferAuthorized -or $result.ExecutionAuthorized) {
+                throw 'Inspection unexpectedly yielded authorization.'
+            }
+            $passed++; Write-Output 'PASS opt-in immutable __BUILD_LABEL__ integration (inspection only)'
+            Assert-Rejected 'real __BUILD_LABEL__ altered byte' 'HASH' {
+                Copy-Item -LiteralPath $env:TPV_QA_BUILD_JAR -Destination (Join-Path $bundle 'backend.jar') -Force
+                $f = [IO.File]::Open((Join-Path $bundle 'backend.jar'), [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite)
+                try { $value = $f.ReadByte(); $f.Position = 0; $f.WriteByte([byte]($value -bxor 1)) } finally { $f.Dispose() }
+            }
+        } catch { $failed.Add("__BUILD_LABEL__ integration: $($_.Exception.Message)"); Write-Output "FAIL __BUILD_LABEL__ integration: $($_.Exception.Message)" }
+    } else { $skipped++; Write-Output 'SKIP positive __BUILD_LABEL__ integration: TPV_QA_BUILD_JAR is not explicitly set.' }
+} finally {
+    for ($i = $owned.Count - 1; $i -ge 0; $i--) { $owned[$i].Dispose() }
+    # Only this test-owned GUID directory, never a workspace or broad temp root.
+    $resolved = [IO.Path]::GetFullPath($testRoot)
+    if ([IO.Path]::GetDirectoryName($resolved) -cne $tempParent -or [IO.Path]::GetFileName($resolved) -cnotmatch '\Atpv-capsule-tests-[a-f0-9]{32}\z') { throw 'Unsafe cleanup target.' }
+    Remove-Item -LiteralPath $resolved -Recurse -Force
+}
+Write-Output "Tests: $passed passed, $($failed.Count) failed, $skipped skipped."
+if ($failed.Count -gt 0) { throw ($failed -join "`n") }

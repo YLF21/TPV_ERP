@@ -157,7 +157,7 @@ class LicenseSaasLinkServiceTest {
         when(installations.findAll()).thenReturn(List.of(installation));
         when(client.link(any(), any())).thenReturn(saasResponse(saasCompanyId, saasStoreId));
         when(companies.save(any(Company.class))).thenAnswer(invocation -> invocation.getArgument(0));
-        when(stores.save(any(Store.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(stores.saveAndFlush(any(Store.class))).thenAnswer(invocation -> invocation.getArgument(0));
         when(passwordEncoder.encode(any())).thenReturn("server-hash");
         when(terminals.save(any(Terminal.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -182,11 +182,17 @@ class LicenseSaasLinkServiceTest {
         assertThat(company.getValue().getRazonSocial()).isEqualTo("EMPRESA REAL");
 
         var store = ArgumentCaptor.forClass(Store.class);
-        verify(stores).save(store.capture());
+        verify(stores).saveAndFlush(store.capture());
         assertThat(store.getValue().getCodigoTienda()).isEqualTo("001");
         assertThat(store.getValue().getNombreEfectivo()).isEqualTo("TIENDA 001");
         assertThat(store.getValue().getSaasInternalCode()).isEqualTo("3500002");
-        verify(commercialBootstrap).initializeStore(store.getValue().getId(), company.getValue().getId());
+        var bootstrapOrder = inOrder(companies, stores, commercialBootstrap, terminals);
+        bootstrapOrder.verify(companies).save(company.getValue());
+        bootstrapOrder.verify(stores).saveAndFlush(store.getValue());
+        bootstrapOrder.verify(commercialBootstrap).initializeStore(
+                store.getValue().getId(), company.getValue().getId());
+        bootstrapOrder.verify(terminals).findByTiendaIdAndTipo(
+                store.getValue().getId(), TerminalType.SERVIDOR);
         var terminal = ArgumentCaptor.forClass(Terminal.class);
         verify(terminals).save(terminal.capture());
         assertThat(terminal.getValue().getTipo()).isEqualTo(TerminalType.SERVIDOR);

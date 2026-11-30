@@ -97,12 +97,12 @@ public class SupplierController {
             FiscalAddress address,
             String phone,
             String email,
-            String notes) {
+            String notes, List<CustomerAddressEntry> addresses, Long expectedVersion) {
 
         SupplierService.SupplierCommand command() {
             return new SupplierService.SupplierCommand(
                     legalName, tradeName, documentType, documentNumber,
-                    address, phone, email, notes);
+                    address, phone, email, notes,addresses,expectedVersion);
         }
     }
 

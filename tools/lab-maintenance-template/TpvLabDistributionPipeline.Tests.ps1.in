@@ -1,0 +1,306 @@
+#requires -Version 5.1
+<#
+Standalone, opt-in integration tests; no Pester, network or persistent policy.
+TPV_QA_BUILD_SUPPORT must explicitly identify the reviewed __BUILD_LABEL__ support directory.
+The only manifest signed here is newly generated INSIDE a private temporary root.
+The original QA support and any external signing requests are strictly read-only.
+RSA keys and public pins live only in process memory, never in a certificate store.
+Only aggregate evidence is emitted. All fixtures, including failed quarantines,
+are removed from the exact test-owned temporary directory at the end.
+#>
+[CmdletBinding()]
+param()
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+if ([regex]::IsMatch([IO.File]::ReadAllText($PSCommandPath), '__[A-Z][A-Z0-9_]+__')) { throw 'LAB_TEMPLATE_UNCONFIGURED' }
+if (-not $env:TPV_QA_BUILD_SUPPORT) {
+    [pscustomobject]@{ Status='SKIPPED_EXPLICIT_QA_SUPPORT_REQUIRED'; Passed=0; Failed=0; Skipped=1 } | ConvertTo-Json -Compress
+    return
+}
+if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { throw 'Windows required.' }
+Import-Module (Join-Path $PSScriptRoot 'TpvLabDistributionIO.psm1') -Force -DisableNameChecking
+Add-Type -AssemblyName System.Security
+$prepare = Join-Path $PSScriptRoot 'New-TpvLabTransferSigningRequest.ps1'
+$complete = Join-Path $PSScriptRoot 'Complete-TpvLabTransferDistribution.ps1'
+$checkCapsule = Join-Path $PSScriptRoot 'Test-TpvLabTransferCapsule.ps1'
+$checkDistribution = Join-Path $PSScriptRoot 'Test-TpvLabTransferDistribution.ps1'
+$checkTools = Join-Path $PSScriptRoot 'Test-TpvLabMaintenanceToolset.ps1'
+$qaSupport = Resolve-LabFilePath $env:TPV_QA_BUILD_SUPPORT -Directory
+$jarPin = '__BACKEND_SHA256__'
+$toolPin = '__TOOLSET_SHA256__'
+$utf8 = [Text.UTF8Encoding]::new($false, $true)
+$tempParent = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
+$testRoot = $null
+$rsa = $null
+$certificate = $null
+$passed = 0
+$failures = [Collections.Generic.List[string]]::new()
+function Assert-Pipeline([bool] $Condition, [string] $Message) { if (-not $Condition) { throw $Message } }
+function Assert-OwnedPath([string] $Path) {
+    $full = [IO.Path]::GetFullPath($Path)
+    Assert-Pipeline ($null -ne $testRoot -and $full.StartsWith($testRoot + '\', [StringComparison]::OrdinalIgnoreCase)) 'Fixture is outside the private test root.'
+}
+function Assert-PrivateDirectory([string] $Path) {
+    $acl = Get-Acl -LiteralPath $Path
+    Assert-Pipeline $acl.AreAccessRulesProtected 'Directory ACL is not protected.'
+    $permitted = @('S-1-5-18', 'S-1-5-32-544', [Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+    foreach ($rule in $acl.Access) {
+        $sid = $rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value
+        Assert-Pipeline ($sid -in $permitted -and $rule.AccessControlType -eq 'Allow') 'Unexpected private directory ACE.'
+    }
+    Assert-Pipeline (@($acl.Access).Count -ge 1) 'Missing private directory access rules.'
+}
+function Test-PipelineCase([string] $Name, [scriptblock] $Body) {
+    try { & $Body; $script:passed++ } catch { $failures.Add($Name + ': ' + $_.Exception.Message) }
+}
+function Assert-Throws([scriptblock] $Body, [string] $Expected) {
+    $message = $null
+    try { $null = & $Body } catch { $message = $_.Exception.Message }
+    Assert-Pipeline ($null -ne $message -and $message.Contains($Expected)) ('Expected rejection: ' + $Expected)
+}
+function Get-TreeEvidence([string] $Path) {
+    $rows = @()
+    foreach ($file in @(Get-ChildItem -LiteralPath $Path -File -Recurse -Force | Sort-Object FullName)) {
+        $rows += $file.FullName.Substring($Path.Length) + ':' + (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+    }
+    return $rows -join "`n"
+}
+function Write-EphemeralSignature([string] $Manifest, [string] $Output) {
+    Assert-OwnedPath $Manifest
+    Assert-OwnedPath $Output
+    Assert-Pipeline (-not [IO.File]::Exists($Output)) 'Signature fixture must be new.'
+    $bytes = [IO.File]::ReadAllBytes($Manifest)
+    $cms = [Security.Cryptography.Pkcs.SignedCms]::new([Security.Cryptography.Pkcs.ContentInfo]::new($bytes), $true)
+    $signer = [Security.Cryptography.Pkcs.CmsSigner]::new($certificate)
+    $signer.IncludeOption = [Security.Cryptography.X509Certificates.X509IncludeOption]::EndCertOnly
+    $signer.DigestAlgorithm = [Security.Cryptography.Oid]::new('2.16.840.1.101.3.4.2.1')
+    $cms.ComputeSignature($signer)
+    $stream = [IO.File]::Open($Output, 'CreateNew', 'Write', 'None')
+    try { $encoded=$cms.Encode(); $stream.Write($encoded, 0, $encoded.Length) } finally { $stream.Dispose() }
+}
+function Assert-UnpublishedFailure([string] $Name, [string] $Expected, [string] $Pin, [string] $Signature) {
+    $destination = Join-Path $testRoot ('rejected-' + $Name)
+    Assert-Throws { & $complete -RequestDirectory $requestDir -SignatureFile $Signature -TrustedSignerSha256 $Pin -OutputDirectory $destination } $Expected
+    Assert-Pipeline (-not (Test-Path -LiteralPath $destination)) 'Rejected distribution was published.'
+}
+try {
+    # The explicit opt-in source is only inspected; no original helper is run.
+    $sourceTools = & $checkTools -BundleDirectory $qaSupport -AsObject
+    Assert-Pipeline ($sourceTools.HelperCount -eq 15 -and $sourceTools.ManifestSha256 -ceq $toolPin) 'QA toolset prerequisite failed.'
+    $sourceJar = Join-Path $qaSupport '__BACKEND_JAR_FILENAME__'
+    Assert-Pipeline ((Get-FileHash -LiteralPath $sourceJar -Algorithm SHA256).Hash -ceq $jarPin) 'QA JAR prerequisite failed.'
+    $testRoot = New-LabStaging (Join-Path $tempParent ('tpv-pipeline-unused-' + [Guid]::NewGuid().ToString('N')))
+    Assert-PrivateDirectory $testRoot
+    $localSupport = Join-Path $testRoot 'support'
+    Copy-LabToolset $qaSupport $localSupport
+    Copy-LabFile $sourceJar (Join-Path $localSupport '__BACKEND_JAR_FILENAME__') 200MB $jarPin
+    $requestDir = Join-Path $testRoot 'request'
+    $distribution = Join-Path $testRoot 'distribution'
+    $signatureFile = Join-Path $testRoot 'fixture.p7s'
+    $rsa = [Security.Cryptography.RSACng]::new(3072)
+    $certificateRequest = [Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=Ephemeral distribution pipeline fixture', $rsa,
+        [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+    $oids = [Security.Cryptography.OidCollection]::new()
+    $null = $oids.Add([Security.Cryptography.Oid]::new('1.3.6.1.5.5.7.3.3'))
+    $certificateRequest.CertificateExtensions.Add([Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($oids, $true))
+    $certificate = $certificateRequest.CreateSelfSigned([DateTimeOffset]::UtcNow.AddDays(-1), [DateTimeOffset]::UtcNow.AddDays(3))
+    $hasher = [Security.Cryptography.SHA256]::Create()
+    try { $pin = [BitConverter]::ToString($hasher.ComputeHash($certificate.RawData)).Replace('-', '') } finally { $hasher.Dispose() }
+    Test-PipelineCase 'prepare unsigned material request' {
+        $result = & $prepare -SupportDirectory $localSupport -OutputDirectory $requestDir -ValidHours 24
+        Assert-Pipeline ($result.Status -ceq 'UNSIGNED_AWAITING_CUSTODIAN' -and -not $result.DeploymentAuthorized) 'Incorrect unsigned request status.'
+        Assert-Pipeline (@(Get-ChildItem -LiteralPath $requestDir -Force).Count -eq 3) 'Incorrect request root inventory.'
+        Assert-Pipeline (-not (Test-Path -LiteralPath (Join-Path $requestDir 'capsule.p7s'))) 'Request was unexpectedly signed.'
+        Assert-Pipeline ((Get-FileHash -LiteralPath (Join-Path $requestDir 'backend.jar')).Hash -ceq $jarPin) 'JAR copy changed.'
+        Assert-PrivateDirectory $requestDir
+        $tools = & $checkTools -BundleDirectory (Join-Path $requestDir 'toolset') -AsObject
+        Assert-Pipeline ($tools.HelperCount -eq 15 -and $tools.ManifestSha256 -ceq $toolPin) 'Copied helper toolset differs.'
+    }
+    # Signing is deliberately gated on our fresh, owned request path.
+    if (-not [IO.File]::Exists((Join-Path $requestDir 'capsule.json'))) { throw 'Cannot continue without the synthetic request fixture.' }
+    Write-EphemeralSignature (Join-Path $requestDir 'capsule.json') $signatureFile
+    Test-PipelineCase 'complete material distribution' {
+        $result = & $complete -RequestDirectory $requestDir -SignatureFile $signatureFile -TrustedSignerSha256 $pin -OutputDirectory $distribution
+        Assert-Pipeline ($result.Status -ceq 'SEALED_FOR_LAB_DISTRIBUTION' -and -not $result.InstallationAuthorized -and -not $result.TransferAuthorized) 'Incorrect distribution authorization status.'
+        Assert-Pipeline (@(Get-ChildItem -LiteralPath $distribution -Force).Count -eq 2) 'Incorrect distribution root inventory.'
+        Assert-PrivateDirectory $distribution
+        $capsule = & $checkCapsule -BundleDirectory (Join-Path $distribution 'capsule') -TrustedSignerSha256 $pin -AsObject
+        Assert-Pipeline ($capsule.Status -ceq 'INSPECTED_LAB_TRANSFER_ONLY' -and -not $capsule.ExecutionAuthorized) 'Final capsule was not independently verified.'
+        $tools = & $checkTools -BundleDirectory (Join-Path $distribution 'toolset') -AsObject
+        Assert-Pipeline ($tools.HelperCount -eq 15 -and $tools.ManifestSha256 -ceq $toolPin) 'Final toolset was not independently verified.'
+        Assert-Pipeline ((Get-TreeEvidence (Join-Path $distribution 'toolset')) -ceq (Get-TreeEvidence (Join-Path $requestDir 'toolset'))) 'Copied toolset differs materially.'
+        Assert-Pipeline ((Get-FileHash -LiteralPath (Join-Path $distribution 'capsule/backend.jar')).Hash -ceq $jarPin) 'Final JAR changed.'
+    }
+    Test-PipelineCase 'preparer retry never overwrites' {
+        $prior = Get-TreeEvidence $requestDir
+        Assert-Throws { & $prepare -SupportDirectory $localSupport -OutputDirectory $requestDir } 'LAB_TARGET_ALREADY_EXISTS'
+        Assert-Pipeline ((Get-TreeEvidence $requestDir) -ceq $prior) 'Request changed on retry.'
+    }
+    Test-PipelineCase 'completer retry never overwrites' {
+        $prior = Get-TreeEvidence $distribution
+        Assert-Throws { & $complete -RequestDirectory $requestDir -SignatureFile $signatureFile -TrustedSignerSha256 $pin -OutputDirectory $distribution } 'LAB_TARGET_ALREADY_EXISTS'
+        Assert-Pipeline ((Get-TreeEvidence $distribution) -ceq $prior) 'Distribution changed on retry.'
+    }
+    Test-PipelineCase 'full offline reception remains non-operational' {
+        $result = & $checkDistribution -BundleDirectory $distribution -TrustedSignerSha256 $pin -AsObject
+        Assert-Pipeline ($result.Status -ceq 'INSPECTED_LAB_DISTRIBUTION_ONLY' -and -not $result.InstallationAuthorized -and
+            -not $result.TransferAuthorized -and -not $result.ExecutionAuthorized -and $result.HelperCount -eq 15 -and
+            $result.BackendSha256 -ceq $jarPin -and $result.ToolsetSha256 -ceq $toolPin) 'Incorrect reception evidence.'
+        $json = & $checkDistribution -BundleDirectory $distribution -TrustedSignerSha256 $pin
+        Assert-Pipeline (($json | ConvertFrom-Json).Status -ceq 'INSPECTED_LAB_DISTRIBUTION_ONLY') 'Default reception output is not the documented JSON record.'
+    }
+    Test-PipelineCase 'reception rejects extra distribution root content' {
+        $extra = Join-Path $distribution 'extra.txt'
+        try {
+            [IO.File]::WriteAllText($extra, 'synthetic', $utf8)
+            Assert-Throws { & $checkDistribution -BundleDirectory $distribution -TrustedSignerSha256 $pin } '[DISTRIBUTION]'
+        } finally { [IO.File]::Delete($extra) }
+    }
+    Test-PipelineCase 'reception rejects extra toolset root content' {
+        $extra = Join-Path $distribution 'toolset/extra.txt'
+        try {
+            [IO.File]::WriteAllText($extra, 'synthetic', $utf8)
+            Assert-Throws { & $checkDistribution -BundleDirectory $distribution -TrustedSignerSha256 $pin } '[DISTRIBUTION]'
+        } finally { [IO.File]::Delete($extra) }
+    }
+    Test-PipelineCase 'reception requires independent matching pin' {
+        Assert-Throws { & $checkDistribution -BundleDirectory $distribution -TrustedSignerSha256 ('0' * 64) } '[PIN]'
+    }
+    Test-PipelineCase 'reception rejects expired signed fixture' {
+        $manifestPath = Join-Path $distribution 'capsule/capsule.json'
+        $signaturePath = Join-Path $distribution 'capsule/capsule.p7s'
+        $manifestOriginal = [IO.File]::ReadAllBytes($manifestPath)
+        $signatureOriginal = [IO.File]::ReadAllBytes($signaturePath)
+        try {
+            $before = [DateTime]::UtcNow.AddHours(-2).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
+            $after = [DateTime]::UtcNow.AddHours(-1).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
+            $expired = [Regex]::Replace($utf8.GetString($manifestOriginal), '"notBeforeUtc":"[^"]+","notAfterUtc":"[^"]+"',
+                ('"notBeforeUtc":"' + $before + '","notAfterUtc":"' + $after + '"'))
+            [IO.File]::WriteAllBytes($manifestPath, $utf8.GetBytes($expired))
+            $expiredSignature = Join-Path $testRoot 'expired-fixture.p7s'
+            Write-EphemeralSignature $manifestPath $expiredSignature
+            [IO.File]::WriteAllBytes($signaturePath, [IO.File]::ReadAllBytes($expiredSignature))
+            Assert-Throws { & $checkDistribution -BundleDirectory $distribution -TrustedSignerSha256 $pin } '[WINDOW]'
+        } finally {
+            [IO.File]::WriteAllBytes($manifestPath, $manifestOriginal)
+            [IO.File]::WriteAllBytes($signaturePath, $signatureOriginal)
+        }
+    }
+    Test-PipelineCase 'preparer rejects output nested in support before mutation' {
+        $prior = Get-TreeEvidence $localSupport
+        $rootEntries = @(Get-ChildItem -LiteralPath $localSupport -Force).Count
+        $nested = Join-Path $localSupport 'nested-request'
+        Assert-Throws { & $prepare -SupportDirectory $localSupport -OutputDirectory $nested } 'LAB_OUTPUT_OVERLAPS_INPUT'
+        Assert-Pipeline (-not (Test-Path -LiteralPath $nested) -and (Get-TreeEvidence $localSupport) -ceq $prior -and
+            @(Get-ChildItem -LiteralPath $localSupport -Force).Count -eq $rootEntries) 'Nested request modified its source or left staging there.'
+    }
+    Test-PipelineCase 'completer rejects output nested in request before mutation' {
+        $prior = Get-TreeEvidence $requestDir
+        $rootEntries = @(Get-ChildItem -LiteralPath $requestDir -Force).Count
+        $nested = Join-Path $requestDir 'nested-distribution'
+        Assert-Throws { & $complete -RequestDirectory $requestDir -SignatureFile $signatureFile -TrustedSignerSha256 $pin -OutputDirectory $nested } 'LAB_OUTPUT_OVERLAPS_INPUT'
+        Assert-Pipeline (-not (Test-Path -LiteralPath $nested) -and (Get-TreeEvidence $requestDir) -ceq $prior -and
+            @(Get-ChildItem -LiteralPath $requestDir -Force).Count -eq $rootEntries) 'Nested distribution modified its request or left staging there.'
+    }
+    Test-PipelineCase 'wrong pin does not publish' { Assert-UnpublishedFailure 'pin' '[PIN]' ('0' * 64) $signatureFile }
+    Test-PipelineCase 'damaged signature does not publish' {
+        $damaged = Join-Path $testRoot 'damaged.p7s'
+        $bytes = [IO.File]::ReadAllBytes($signatureFile); $bytes[$bytes.Length-1] = $bytes[$bytes.Length-1] -bxor 1
+        [IO.File]::WriteAllBytes($damaged, $bytes)
+        Assert-UnpublishedFailure 'signature' '[CMS]' $pin $damaged
+    }
+    Test-PipelineCase 'extra request entry does not publish' {
+        $extra = Join-Path $requestDir 'extra.txt'
+        try { [IO.File]::WriteAllText($extra, 'synthetic', $utf8); Assert-UnpublishedFailure 'extra' 'LAB_UNEXPECTED_REQUEST_CONTENT' $pin $signatureFile }
+        finally { [IO.File]::Delete($extra) }
+    }
+    Test-PipelineCase 'altered helper does not publish' {
+        $helper = Join-Path $requestDir 'toolset/tools/Assert-TpvTestLabContext.ps1'
+        $original = [IO.File]::ReadAllBytes($helper)
+        try {
+            [IO.File]::WriteAllBytes($helper, ($original + [byte]32))
+            Assert-UnpublishedFailure 'helper' '[HASH]' $pin $signatureFile
+        } finally { [IO.File]::WriteAllBytes($helper, $original) }
+    }
+    Test-PipelineCase 'extra helper does not publish' {
+        $extra = Join-Path $requestDir 'toolset/tools/extra.ps1'
+        try { [IO.File]::WriteAllText($extra, '# never run', $utf8); Assert-UnpublishedFailure 'extra-helper' '[INVENTORY]' $pin $signatureFile }
+        finally { [IO.File]::Delete($extra) }
+    }
+    Test-PipelineCase 'preparer altered support does not publish' {
+        $helper = Join-Path $localSupport 'tools/Assert-TpvTestLabContext.ps1'
+        $original = [IO.File]::ReadAllBytes($helper)
+        $destination = Join-Path $testRoot 'rejected-source'
+        try {
+            [IO.File]::WriteAllBytes($helper, ($original + [byte]32))
+            Assert-Throws { & $prepare -SupportDirectory $localSupport -OutputDirectory $destination } '[HASH]'
+            Assert-Pipeline (-not (Test-Path -LiteralPath $destination)) 'Invalid source request published.'
+        } finally { [IO.File]::WriteAllBytes($helper, $original) }
+    }
+    Test-PipelineCase 'IO canonical local file and directory' {
+        Assert-Pipeline ((Resolve-LabFilePath $localSupport -Directory) -ceq $localSupport) 'Directory resolution changed.'
+        $file = Join-Path $localSupport 'maintenance-tools.sha256.json'
+        Assert-Pipeline ((Resolve-LabFilePath $file) -ceq $file) 'File resolution changed.'
+    }
+    Test-PipelineCase 'IO rejects relative UNC ADS and dot aliases' {
+        foreach ($path in @('.\fixture', '\\invalid-host\share\fixture', ($localSupport + '\..\support'), ($localSupport + ':stream'))) {
+            Assert-Throws { Resolve-LabFilePath $path } 'LAB_EXPLICIT_LOCAL_PATH_REQUIRED'
+        }
+        Assert-Throws { Resolve-LabFilePath ($localSupport + '.') -Directory } 'LAB_EXPLICIT_LOCAL_PATH_REQUIRED'
+    }
+    Test-PipelineCase 'IO rejects wrong entry type' { Assert-Throws { Resolve-LabFilePath $localSupport } 'LAB_PATH_TYPE_OR_REPARSE' }
+    Test-PipelineCase 'IO rejects reparse directory' {
+        $junction = Join-Path $testRoot 'junction'
+        try {
+            $null = New-Item -ItemType Junction -Path $junction -Target $localSupport
+            Assert-Throws { Resolve-LabFilePath $junction -Directory } 'LAB_PATH_TYPE_OR_REPARSE'
+        } finally { if ([IO.Directory]::Exists($junction)) { [IO.Directory]::Delete($junction) } }
+    }
+    Test-PipelineCase 'IO exclusive copy and retry protection' {
+        $source = Join-Path $localSupport 'maintenance-tools.sha256.json'
+        $target = Join-Path $testRoot 'copied-inventory.json'
+        Copy-LabFile $source $target 65536 $toolPin
+        Assert-Pipeline ((Get-FileHash -LiteralPath $target).Hash -ceq $toolPin) 'IO copy altered bytes.'
+        Assert-Throws { Copy-LabFile $source $target 65536 $toolPin } 'LAB_TARGET_ALREADY_EXISTS'
+        Assert-Pipeline ((Get-FileHash -LiteralPath $target).Hash -ceq $toolPin) 'Retry overwrote copied bytes.'
+    }
+    Test-PipelineCase 'IO rejects oversized source before destination creation' {
+        $target = Join-Path $testRoot 'size-rejected'
+        Assert-Throws { Copy-LabFile (Join-Path $localSupport 'maintenance-tools.sha256.json') $target 1 } 'LAB_PAYLOAD_SIZE_REJECTED'
+        Assert-Pipeline (-not (Test-Path -LiteralPath $target)) 'Oversize copy created a destination.'
+    }
+    Test-PipelineCase 'IO detects copied hash mismatch in private quarantine' {
+        $target = Join-Path $testRoot 'hash-rejected'
+        Assert-Throws { Copy-LabFile (Join-Path $localSupport 'maintenance-tools.sha256.json') $target 65536 ('0' * 64) } 'LAB_PAYLOAD_HASH_MISMATCH'
+        # A low-level failed copy can remain quarantined, never in a published output.
+        Assert-OwnedPath $target
+    }
+    Test-PipelineCase 'IO unique protected staging directories' {
+        $target = Join-Path $testRoot 'never-published'
+        $first = New-LabStaging $target
+        $second = New-LabStaging $target
+        Assert-Pipeline ($first -cne $second) 'Staging directories collided.'
+        Assert-PrivateDirectory $first; Assert-PrivateDirectory $second
+        Assert-Pipeline (-not (Test-Path -LiteralPath $target)) 'Staging published the final output.'
+    }
+    Test-PipelineCase 'original QA support remained unchanged' {
+        $evidence = & $checkTools -BundleDirectory $qaSupport -AsObject
+        Assert-Pipeline ($evidence.HelperCount -eq 15 -and $evidence.ManifestSha256 -ceq $toolPin) 'Original toolset changed.'
+        Assert-Pipeline ((Get-FileHash -LiteralPath $sourceJar).Hash -ceq $jarPin) 'Original QA JAR changed.'
+    }
+} finally {
+    if ($null -ne $certificate) { $certificate.Dispose() }
+    if ($null -ne $rsa) { $rsa.Dispose() }
+    if ($null -ne $testRoot) {
+        $resolved = [IO.Path]::GetFullPath($testRoot)
+        if ([IO.Path]::GetDirectoryName($resolved) -cne $tempParent -or [IO.Path]::GetFileName($resolved) -cnotmatch '\Alab-staging-[a-f0-9]{32}\z') { throw 'Unsafe test cleanup target.' }
+        # No junction survives its own finally. Do not recurse over unexpected links.
+        if (@(Get-ChildItem -LiteralPath $resolved -Recurse -Force | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }).Count -gt 0) { throw 'Cleanup halted: unexpected reparse point in owned root.' }
+        Remove-Item -LiteralPath $resolved -Recurse -Force
+    }
+}
+[pscustomobject]@{ Status= $(if ($failures.Count) {'FAILED'} else {'PASSED'}); Passed=$passed; Failed=$failures.Count; Skipped=0; PowerShell=$PSVersionTable.PSVersion.ToString() } | ConvertTo-Json -Compress
+if ($failures.Count) {
+    # Case names and concise assertion details only, never keys, pins or payloads.
+    throw ('Pipeline assertions failed: ' + ($failures -join '; '))
+}

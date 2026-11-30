@@ -38,6 +38,7 @@ public class CustomerDocumentReportQueryRepository {
                 from documento document
                 join cliente customer on customer.id = document.cliente_id
                 where document.tienda_id = :storeId and document.tipo in (:types)
+                  and document.estado <> 'HISTORICO'
                   and (cast(:from as date) is null or document.fecha >= :from)
                   and (cast(:to as date) is null or document.fecha <= :to)
                 order by value, name
@@ -76,6 +77,7 @@ public class CustomerDocumentReportQueryRepository {
                   on actor.id = coalesce(document.confirmado_por, document.creado_por)
                  and (actor.tienda_id is null or actor.tienda_id = document.tienda_id)
                 where document.tienda_id = :storeId
+                  and document.estado <> 'HISTORICO'
                   and document.cliente_id = :customerId
                   and document.tipo in (:types)
                 """.formatted(sort.expression(), OCCURRED_AT));

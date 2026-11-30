@@ -1,0 +1,239 @@
+#requires -Version 5.1
+<#
+.SYNOPSIS
+Offline inspection ONLY. Never authorizes installation, execution or transfer.
+.DESCRIPTION
+V1 contract: exactly capsule.json, capsule.p7s, backend.jar. JSON is UTF-8 without
+BOM, whitespace or final newline, with the exact property order shown below in
+$prefix. toolsetSha256, saasLabOrigin and saasStoreId are fixed signed bindings
+immediately after backendSha256 and before the dates. The toolset is an external
+dependency: this inspector validates its signed binding, not its actual bytes.
+UTC dates use yyyy-MM-ddTHH:mm:ssZ. No JSON parser normalization occurs:
+the complete bytes must match the closed canonical grammar. CMS is detached,
+SHA256/RSA >=3072, one signer, code-signing EKU and explicit certificate validity.
+The SHA256 DER certificate pin MUST be supplied by the custodian out of band.
+No trust chain, network, certificate store, revocation or timestamp authority is
+consulted. Pin provisioning/revocation and trustworthy host time remain external.
+All files are held read-only, denying writes/deletion throughout inspection.
+This is a point-in-time inspection, NOT a reusable authorization token.
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory = $true)][string] $BundleDirectory,
+    [Parameter(Mandatory = $true)][string] $TrustedSignerSha256,
+    [switch] $AsObject
+)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+if ([regex]::IsMatch([IO.File]::ReadAllText($PSCommandPath), '__[A-Z][A-Z0-9_]+__')) { throw 'LAB_TEMPLATE_UNCONFIGURED' }
+if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { throw '[PATH] Windows required.' }
+if ($TrustedSignerSha256 -cnotmatch '\A[0-9A-Fa-f]{64}\z') { throw '[PIN] Supply an external SHA256 certificate pin.' }
+Add-Type -AssemblyName System.Security
+Add-Type -AssemblyName System.IO.Compression
+if (-not ('TpvLabCapsule.NativeV1' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Text;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+namespace TpvLabCapsule {
+ public static class NativeV1 {
+  [StructLayout(LayoutKind.Sequential)] struct Info {
+   public uint Attributes; public System.Runtime.InteropServices.ComTypes.FILETIME Creation,Access,Write;
+   public uint Volume,SizeHigh,SizeLow,Links,IndexHigh,IndexLow;
+  }
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+  static extern SafeFileHandle CreateFileW(string path,uint access,uint share,IntPtr sa,uint disposition,uint flags,IntPtr template);
+  [DllImport("kernel32.dll", SetLastError=true)] static extern bool GetFileInformationByHandle(SafeFileHandle h,out Info info);
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+  static extern uint GetFinalPathNameByHandleW(SafeFileHandle h,StringBuilder path,uint size,uint flags);
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] public static extern uint GetDriveTypeW(string root);
+  public static SafeFileHandle Open(string path,bool directory) {
+   // OPEN_REPARSE_POINT: inspect the link itself, never silently follow it.
+   SafeFileHandle h=CreateFileW(path,directory ? 0u : 0x80000000u,directory ? 3u : 1u,IntPtr.Zero,3,0x00200000u | (directory ? 0x02000000u : 0u),IntPtr.Zero);
+   try {
+    if(h.IsInvalid) throw new IOException("[PATH] Cannot lock local path: "+path);
+    Info i; if(!GetFileInformationByHandle(h,out i)) throw new IOException("[PATH] Cannot inspect handle.");
+    if((i.Attributes & 0x400)!=0 || (((i.Attributes & 0x10)!=0)!=directory) || (!directory && i.Links!=1))
+     throw new IOException("[PATH] Reparse points, hardlinks and wrong entry types are forbidden.");
+    StringBuilder b=new StringBuilder(32768); uint n=GetFinalPathNameByHandleW(h,b,(uint)b.Capacity,0);
+    if(n==0 || n>=b.Capacity || !String.Equals(b.ToString(),@"\\?\"+path,StringComparison.OrdinalIgnoreCase))
+     throw new IOException("[PATH] Noncanonical, redirected or ambiguous path.");
+    return h;
+   } catch { h.Dispose(); throw; }
+  }
+  public static FileStream Stream(string path) { return new FileStream(Open(path,false),FileAccess.Read); }
+  // Minimal DER framing check: SignedCms(detached=true) alone also accepts an
+  // encapsulated message on some runtimes. Require absent eContent explicitly.
+  static int End(byte[] b,ref int p,int tag,int limit) {
+   if(p>=limit || b[p++]!=tag || p>=limit) throw new IOException("[CMS] Invalid DER tag.");
+   int n=b[p++],len=0;
+   if(n<128) len=n;
+   else { int count=n & 127; if(count==0 || count>4 || p+count>limit || b[p]==0) throw new IOException("[CMS] Invalid DER length.");
+    for(int j=0;j<count;j++) { if(len>0x7fffff) throw new IOException("[CMS] DER size overflow."); len=(len<<8)|b[p++]; }
+    if(len<128) throw new IOException("[CMS] Noncanonical DER length.");
+   }
+   if(len>limit-p) throw new IOException("[CMS] Truncated DER."); return p+len;
+  }
+  public static void RequireDetached(byte[] b) {
+   int p=0,outer=End(b,ref p,0x30,b.Length); if(outer!=b.Length) throw new IOException("[CMS] Trailing data.");
+   int e=End(b,ref p,6,outer); p=e;
+   int wrapper=End(b,ref p,0xa0,outer); if(wrapper!=outer) throw new IOException("[CMS] Invalid wrapper.");
+   int signed=End(b,ref p,0x30,wrapper); if(signed!=wrapper) throw new IOException("[CMS] Invalid SignedData.");
+   e=End(b,ref p,2,signed); p=e; e=End(b,ref p,0x31,signed); p=e;
+   int content=End(b,ref p,0x30,signed); e=End(b,ref p,6,content);
+   if(e!=content) throw new IOException("[CMS] Only detached CMS is accepted.");
+  }
+ }
+}
+'@
+}
+function Get-CapsuleSha256([byte[]] $Bytes) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($sha.ComputeHash($Bytes)).Replace('-', '') }
+    finally { $sha.Dispose() }
+}
+function Read-CapsuleBytes([IO.Stream] $Stream, [int] $Limit) {
+    if ($Stream.Length -lt 1 -or $Stream.Length -gt $Limit) { throw '[SIZE] File outside allowed size.' }
+    $bytes = New-Object byte[] ([int]$Stream.Length)
+    $offset = 0
+    while ($offset -lt $bytes.Length) {
+        $read = $Stream.Read($bytes, $offset, $bytes.Length - $offset)
+        if ($read -eq 0) { throw '[SIZE] Truncated file.' }
+        $offset += $read
+    }
+    return ,$bytes
+}
+$handles = [Collections.Generic.List[IDisposable]]::new()
+try {
+    # Reject relative/UNC/device/ADS paths, dot segments and Win32 normalization.
+    $path = $BundleDirectory.Replace('/', '\')
+    if ($path -cnotmatch '\A[A-Za-z]:\\[^:<>"|?*]+\z' -or $path.Length -gt 240) { throw '[PATH] Explicit local drive path required.' }
+    $path = $path.TrimEnd('\')
+    $parts = $path.Substring(3).Split('\')
+    foreach ($part in $parts) {
+        if (-not $part -or $part -in @('.', '..') -or $part -match '[. ]$|[\x00-\x1F]' -or
+            $part -match '^(?i:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)') { throw '[PATH] Ambiguous path segment.' }
+    }
+    $root = $path.Substring(0, 3)
+    if ([TpvLabCapsule.NativeV1]::GetDriveTypeW($root) -notin @(2, 3)) { throw '[PATH] Local fixed/removable volume required.' }
+    $cursor = $root
+    $handles.Add([TpvLabCapsule.NativeV1]::Open($cursor, $true))
+    foreach ($part in $parts) {
+        $cursor = [IO.Path]::Combine($cursor, $part)
+        $handles.Add([TpvLabCapsule.NativeV1]::Open($cursor, $true))
+    }
+    $expected = @('backend.jar', 'capsule.json', 'capsule.p7s')
+    $entries = @(Get-ChildItem -LiteralPath $path -Force)
+    if ($entries.Count -ne 3 -or @($entries | Where-Object { $_.Name -cnotin $expected -or $_.PSIsContainer }).Count -ne 0) {
+        throw '[PATH] Capsule must contain exactly backend.jar, capsule.json, capsule.p7s.'
+    }
+    $streams = @{}
+    $limits = @{ 'backend.jar' = 1GB; 'capsule.json' = 4096; 'capsule.p7s' = 65536 }
+    foreach ($name in $expected) {
+        $file = [IO.Path]::Combine($path, $name)
+        $stream = [TpvLabCapsule.NativeV1]::Stream($file)
+        $handles.Add($stream)
+        $streams[$name] = $stream
+        if ($stream.Length -lt 1 -or $stream.Length -gt $limits[$name]) { throw "[SIZE] $name outside allowed size." }
+        $ads = @(Get-Item -LiteralPath $file -Stream * -ErrorAction Stop)
+        if ($ads.Count -ne 1 -or $ads[0].Stream -cne ':$DATA') { throw '[PATH] Alternate data streams forbidden.' }
+    }
+    $jsonBytes = Read-CapsuleBytes $streams['capsule.json'] 4096
+    $utf8 = [Text.UTF8Encoding]::new($false, $true)
+    $json = $utf8.GetString($jsonBytes)
+    $prefix = '{"format":"ES_POS_LAB_TRANSFER_V1","purpose":"LAB_TRANSFER_ONLY","releaseId":"__RELEASE_ID__","schema":"__SCHEMA_VERSION__","sequence":__RELEASE_SEQUENCE__,"runtimeClass":"REAL","capability":"DUAL","storeCode":"__STORE_CODE__","serverCode":"__SERVER_CODE__","installationId":"__INSTALLATION_ID__","sourceVmId":"__SOURCE_VM_ID__","destinationVmId":"__DESTINATION_VM_ID__","backendSha256":"__BACKEND_SHA256__","toolsetSha256":"__TOOLSET_SHA256__","saasLabOrigin":"__SAAS_LAB_ORIGIN__","saasStoreId":"__SAAS_STORE_ID__","notBeforeUtc":"'
+    $datePattern = '[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z'
+    $pattern = '\A' + [Regex]::Escape($prefix) + '(?<before>' + $datePattern + ')'+
+        [Regex]::Escape('","notAfterUtc":"') + '(?<after>' + $datePattern + ')' + [Regex]::Escape('"}') + '\z'
+    $match = [Regex]::Match($json, $pattern, [Text.RegularExpressions.RegexOptions]::CultureInvariant)
+    if (-not $match.Success) { throw '[CANONICAL] Wrong identity, property order, encoding or noncanonical JSON.' }
+    $style = [Globalization.DateTimeStyles]::AssumeUniversal -bor [Globalization.DateTimeStyles]::AdjustToUniversal
+    try {
+        $before = [DateTime]::ParseExact($match.Groups['before'].Value, "yyyy-MM-dd'T'HH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture, $style)
+        $after = [DateTime]::ParseExact($match.Groups['after'].Value, "yyyy-MM-dd'T'HH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture, $style)
+    } catch { throw '[WINDOW] Invalid UTC date.' }
+    $now = [DateTime]::UtcNow
+    if ($after -le $before -or ($after - $before).TotalHours -gt 48 -or $now -lt $before -or $now -ge $after) {
+        throw '[WINDOW] Capsule outside explicit valid window (maximum 48 hours).'
+    }
+    $signature = Read-CapsuleBytes $streams['capsule.p7s'] 65536
+    [TpvLabCapsule.NativeV1]::RequireDetached($signature)
+    $cms = [Security.Cryptography.Pkcs.SignedCms]::new([Security.Cryptography.Pkcs.ContentInfo]::new($jsonBytes), $true)
+    try { $cms.Decode($signature) } catch { throw '[CMS] Invalid CMS encoding.' }
+    if (-not $cms.Detached -or $cms.ContentInfo.ContentType.Value -cne '1.2.840.113549.1.7.1' -or
+        $cms.SignerInfos.Count -ne 1 -or $cms.Certificates.Count -ne 1) { throw '[CMS] One detached signer and one certificate required.' }
+    $signer = $cms.SignerInfos[0]
+    if ($signer.DigestAlgorithm.Value -cne '2.16.840.1.101.3.4.2.1' -or
+        $signer.CounterSignerInfos.Count -ne 0 -or $signer.UnsignedAttributes.Count -ne 0) { throw '[CMS] SHA256 without countersignatures/timestamps required.' }
+    $cert = $signer.Certificate
+    if ($null -eq $cert) { throw '[CERT] Embedded signer certificate required.' }
+    if ((Get-CapsuleSha256 $cert.RawData) -cne $TrustedSignerSha256.ToUpperInvariant()) { throw '[PIN] Signer does not match external pin.' }
+    if ($now -lt $cert.NotBefore.ToUniversalTime() -or $now -ge $cert.NotAfter.ToUniversalTime() -or
+        $before -lt $cert.NotBefore.ToUniversalTime() -or $after -gt $cert.NotAfter.ToUniversalTime()) { throw '[CERT] Certificate not valid for the entire capsule window.' }
+    $eku = @($cert.Extensions | Where-Object { $_.Oid.Value -ceq '2.5.29.37' })
+    if ($eku.Count -ne 1) { throw '[CERT] Explicit code-signing EKU required.' }
+    $usage = [Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($eku[0], $eku[0].Critical)
+    if (@($usage.EnhancedKeyUsages | Where-Object { $_.Value -ceq '1.3.6.1.5.5.7.3.3' }).Count -ne 1) { throw '[CERT] Code-signing EKU required.' }
+    $rsa = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPublicKey($cert)
+    if ($null -eq $rsa) { throw '[CERT] RSA signer required.' }
+    try { if ($rsa.KeySize -lt 3072) { throw '[CERT] RSA key must be at least 3072 bits.' } } finally { $rsa.Dispose() }
+    # true means mathematical verification only; do not build/trust a supplied root.
+    try { $cms.CheckSignature($true) } catch { throw '[CMS] Signature verification failed.' }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $jarHash = [BitConverter]::ToString($sha.ComputeHash($streams['backend.jar'])).Replace('-', '') }
+    finally { $sha.Dispose() }
+    if ($jarHash -cne '__BACKEND_SHA256__') { throw '[HASH] Immutable __BUILD_LABEL__ backend hash mismatch.' }
+    $streams['backend.jar'].Position = 0
+    $zip = [IO.Compression.ZipArchive]::new($streams['backend.jar'], [IO.Compression.ZipArchiveMode]::Read, $true)
+    try {
+        if ($zip.Entries.Count -gt 100000) { throw '[JAR] Excessive ZIP entry count.' }
+        $manifests = @($zip.Entries | Where-Object { $_.FullName -ieq 'META-INF/tpv-erp-release.properties' })
+        if ($manifests.Count -ne 1 -or $manifests[0].FullName -cne 'META-INF/tpv-erp-release.properties') { throw '[JAR] Missing or ambiguous embedded release manifest.' }
+        $entry = $manifests[0]
+        if ($entry.Length -lt 1 -or $entry.Length -gt 65536) { throw '[JAR] Oversized embedded manifest.' }
+        $inputStream = $entry.Open()
+        $memory = [IO.MemoryStream]::new()
+        try {
+            $buffer = New-Object byte[] 4096
+            while (($count = $inputStream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+                if ($memory.Length + $count -gt 65536) { throw '[JAR] Expanded manifest exceeds limit.' }
+                $memory.Write($buffer, 0, $count)
+            }
+            $manifest = $utf8.GetString($memory.ToArray())
+        } finally { $inputStream.Dispose(); $memory.Dispose() }
+        $properties = @{}
+        foreach ($line in ($manifest -split "`r?`n")) {
+            if ($line -match '^\s*(?:#|!|$)') { continue }
+            if ($line -cnotmatch '^([A-Za-z0-9._-]+)=(.*)$' -or $line.Contains('\')) { throw '[JAR] Ambiguous properties syntax.' }
+            $key = $matches[1]; $value = $matches[2]
+            if ($properties.ContainsKey($key)) { throw '[JAR] Duplicate release property.' }
+            $properties[$key] = $value
+        }
+        $required = @{ 'release.id' = '__RELEASE_ID__'; 'schema.version' = '__SCHEMA_VERSION__'; 'release.sequence' = '__RELEASE_SEQUENCE__'; 'capability' = 'DUAL' }
+        foreach ($key in $required.Keys) {
+            if (-not $properties.ContainsKey($key) -or $properties[$key] -cne $required[$key]) { throw "[JAR] Incorrect embedded $key." }
+        }
+    } finally { $zip.Dispose() }
+    # Recheck exact membership before issuing a point-in-time observation.
+    $entries = @(Get-ChildItem -LiteralPath $path -Force)
+    if ($entries.Count -ne 3 -or @($entries | Where-Object { $_.Name -cnotin $expected }).Count -ne 0) { throw '[PATH] Capsule membership changed during inspection.' }
+    if ([DateTime]::UtcNow -ge $after) { throw '[WINDOW] Capsule expired during inspection.' }
+    $result = [pscustomobject][ordered]@{
+        Status = 'INSPECTED_LAB_TRANSFER_ONLY'
+        InstallationAuthorized = $false
+        TransferAuthorized = $false
+        ExecutionAuthorized = $false
+        BundleDirectory = $path
+        ReleaseId = '__RELEASE_ID__'
+        BackendSha256 = $jarHash
+        TrustedSignerSha256 = $TrustedSignerSha256.ToUpperInvariant()
+        NotBeforeUtc = $match.Groups['before'].Value
+        NotAfterUtc = $match.Groups['after'].Value
+        InspectedAtUtc = [DateTime]::UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
+    }
+    if ($AsObject) { $result } else { $result | ConvertTo-Json -Compress }
+} finally {
+    for ($i = $handles.Count - 1; $i -ge 0; $i--) { $handles[$i].Dispose() }
+}

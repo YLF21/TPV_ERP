@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import desktopBuild from "../build/desktop-build-config.cjs";
+import isolation from "../build/desktop-isolation.cjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const appKey = process.argv[2];
@@ -19,6 +20,7 @@ fs.mkdirSync(staging, { recursive: true });
 fs.cpSync(path.join(root, "desktop"), path.join(staging, "desktop"), {
   recursive: true,
   filter: (source) => !/\.test\.[^.]+$/.test(source)
+    && !isolation.isTechnicianArtifact(path.relative(root, source))
     && !(/main-(venta|gestion)\.cjs$/.test(source)
       && !source.replaceAll("\\", "/").endsWith(app.main))
 });

@@ -19,7 +19,7 @@ public class DocumentSyncRecoveryRepository {
         return jdbc.query("""
                 select d.id from documento d join tienda t on t.id=d.tienda_id
                  where t.empresa_id=? and d.tienda_id=? and d.fecha between ? and ?
-                   and d.creado_en<=? and d.estado<>'BORRADOR'
+                   and d.creado_en<=? and d.estado not in ('BORRADOR','HISTORICO')
                    and d.tipo in ('TICKET','FACTURA_VENTA','RECTIFICATIVA_VENTA','ALBARAN_VENTA')
                    and not exists (select 1 from documento_sync_revision r where r.documento_id=d.id)
                    and (cast(? as uuid) is null or d.id>cast(? as uuid))
@@ -32,7 +32,7 @@ public class DocumentSyncRecoveryRepository {
         return Boolean.TRUE.equals(jdbc.queryForObject("""
                 select exists(select 1 from documento d join tienda t on t.id=d.tienda_id
                  where d.id=? and t.empresa_id=? and d.tienda_id=? and d.fecha between ? and ?
-                   and d.creado_en<=? and d.estado<>'BORRADOR'
+                   and d.creado_en<=? and d.estado not in ('BORRADOR','HISTORICO')
                    and d.tipo in ('TICKET','FACTURA_VENTA','RECTIFICATIVA_VENTA','ALBARAN_VENTA'))
                 """, Boolean.class, id, scope.companyId(), scope.storeId(), scope.dateFrom(), scope.dateTo(),
                 Timestamp.from(scope.createdBefore())));

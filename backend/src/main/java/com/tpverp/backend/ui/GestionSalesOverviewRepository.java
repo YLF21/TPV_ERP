@@ -20,7 +20,7 @@ public class GestionSalesOverviewRepository {
             where d.tienda_id = :storeId and store.empresa_id = :companyId
               and d.fecha between :from and :to
               and d.tipo in ('TICKET', 'FACTURA_VENTA', 'RECTIFICATIVA_VENTA')
-              and d.estado not in ('BORRADOR', 'ANULADO')
+              and d.estado not in ('BORRADOR', 'ANULADO', 'HISTORICO')
               %s
               and (d.tipo <> 'FACTURA_VENTA' or not exists (
                   select 1 from documento_relacion relation
@@ -184,8 +184,8 @@ public class GestionSalesOverviewRepository {
                 with scoped_documents as (
                     select d.id from documento d join tienda s on s.id = d.tienda_id
                     where d.tienda_id = :storeId and s.empresa_id = :companyId
-                        and d.estado not in ('BORRADOR', 'ANULADO')
-                        and d.tipo in ('TICKET', 'FACTURA_VENTA', 'ALBARAN_VENTA', 'RECTIFICATIVA_VENTA')
+                        and d.estado not in ('BORRADOR', 'ANULADO', 'HISTORICO')
+                        and d.tipo in ('TICKET', 'FACTURA_VENTA', 'ALBARAN_VENTA', 'RECTIFICATIVA_VENTA', 'APERTURA_DEUDA_CLIENTE')
                 """ + (warehouseId == null ? "" : " and d.almacen_id = :warehouseId ") + """
                 ), entries as (
                     select m.nombre as method, p.importe as collected, 0::numeric as refunded
