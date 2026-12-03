@@ -234,10 +234,14 @@ class CustomerDocumentReportRepositoryPostgreSqlTest {
     void includesOrdinaryPaidTicketsAllStatesAndInvoicedOriginsWithinCustomerAndStore() {
         var fixture = fixture();
         var expected = new ArrayList<UUID>();
-        for (var status : DocumentStatus.values()) {
+        var nativeStatuses = EnumSet.allOf(DocumentStatus.class);
+        nativeStatuses.remove(DocumentStatus.HISTORICO);
+        for (var status : nativeStatuses) {
             expected.add(document(fixture.store(), fixture.customerId(),
                     CommercialDocumentType.TICKET, status, UUID.randomUUID()));
         }
+        var migrationId = startHistoricalImport(fixture);
+        var historicalTicket = historicalDocument(fixture, migrationId, CommercialDocumentType.TICKET);
         var invoice = document(fixture.store(), fixture.customerId(),
                 CommercialDocumentType.FACTURA_VENTA, DocumentStatus.PAGADO, UUID.randomUUID());
         jdbc.update("insert into documento_relacion(documento_id,origen_id,tipo) values (?,?,'FACTURA_DE')",
@@ -252,9 +256,10 @@ class CustomerDocumentReportRepositoryPostgreSqlTest {
                 null, null, null, PageRequest.of(0, 50));
 
         assertThat(result).extracting(CommercialDocument::getId)
-                .containsExactlyInAnyOrderElementsOf(expected);
+                .containsExactlyInAnyOrderElementsOf(expected)
+                .doesNotContain(historicalTicket);
         assertThat(result).extracting(CommercialDocument::getEstado)
-                .containsExactlyInAnyOrder(DocumentStatus.values());
+                .containsExactlyInAnyOrderElementsOf(nativeStatuses);
         assertThat(result).allSatisfy(value -> assertThat(value.isCuentaCobrar()).isFalse());
         assertThat(documents.findCustomerReportDocuments(fixture.store().storeId(),
                 UUID.randomUUID(), EnumSet.of(CommercialDocumentType.TICKET),
@@ -562,12 +567,15 @@ class CustomerDocumentReportRepositoryPostgreSqlTest {
         }
         for (var type : CommercialDocumentType.values()) {
             for (var status : DocumentStatus.values()) {
+                if (status == DocumentStatus.HISTORICO) continue;
                 if (!supportedTypes.contains(type) || !supportedStates.contains(status)) {
                     model347Document(fixture.store(), fixture.customerId(), type, status,
                             "2026-01-15", "1000.00", "210.00");
                 }
             }
         }
+        var migrationId = startHistoricalImport(fixture);
+        historicalDocument(fixture, migrationId, CommercialDocumentType.FACTURA_VENTA);
         var repository = new CustomerModel347Repository(new NamedParameterJdbcTemplate(jdbc));
 
         var quarters = repository.quarterTotals(fixture.companyId(), fixture.customerId(), 2026);
@@ -689,6 +697,36 @@ class CustomerDocumentReportRepositoryPostgreSqlTest {
         var taxAmount = new BigDecimal(tax);
         jdbc.update("update documento set fecha=cast(? as date),base_total=?,impuesto_total=?,total=? where id=?",
                 date, baseAmount, taxAmount, baseAmount.add(taxAmount), id);
+        return id;
+    }
+
+    private UUID startHistoricalImport(Fixture fixture) {
+        var migrationId = UUID.randomUUID();
+        jdbc.execute("create temporary table migracion_origen(id uuid,empresa_id uuid,tienda_id uuid,estado text) on commit drop");
+        jdbc.update("insert into pg_temp.migracion_origen values (?, ?, ?, 'INICIADA')",
+                migrationId, fixture.companyId(), fixture.store().storeId());
+        return migrationId;
+    }
+
+    private UUID historicalDocument(Fixture fixture, UUID migrationId, CommercialDocumentType type) {
+        var sourceTable = switch (type) {
+            case TICKET -> "ticket";
+            case FACTURA_VENTA -> "factura";
+            default -> throw new IllegalArgumentException("Tipo histórico sin origen de venta: " + type);
+        };
+        var id = UUID.randomUUID();
+        var originalNumber = "ORIGINAL-" + id.toString().substring(0, 8);
+        jdbc.update("""
+                insert into documento(id,tienda_id,cliente_id,tipo,estado,fecha,creado_en,
+                    total,origen_externo)
+                values (?, ?, ?, ?, 'HISTORICO', ?, cast(? as timestamptz), 1210,
+                    jsonb_build_object('migracion_id',?::text,'empresa_id',?::text,'categoria','VENTA',
+                        'tabla',?::text,'id',?::text,'numero',?::text,
+                        'anulado',false,'incluir_en_agregados',true,
+                        'sha256',?::text,'fuente','{}'::jsonb))
+                """, id, fixture.store().storeId(), fixture.customerId(), type.name(), DATE,
+                OCCURRED_AT.toString(), migrationId, fixture.companyId(), sourceTable, id, originalNumber,
+                "A".repeat(64));
         return id;
     }
 
