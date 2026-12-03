@@ -36,14 +36,21 @@ class WarehouseInputReportServiceTest {
     private final WarehouseRepository warehouses = mock(WarehouseRepository.class);
     private final CurrentOrganization organization = mock(CurrentOrganization.class);
     private final OperationalWarehousePrintService printing = mock(OperationalWarehousePrintService.class);
-    private final WarehouseInputReportService service = new WarehouseInputReportService(inputs, suppliers, warehouses, organization, printing);
+    private final WarehouseInputReportQueryRepository reports = mock(WarehouseInputReportQueryRepository.class);
+    private final UUID storeId = UUID.randomUUID();
+    private final WarehouseInputReportService service = new WarehouseInputReportService(inputs, suppliers, warehouses, organization, printing, reports);
+
+    private void store() {
+        var store = mock(Store.class);
+        when(store.getId()).thenReturn(storeId);
+        when(organization.currentStore()).thenReturn(store);
+    }
 
     @Test
     void enrichesOnlyTheRequestedPageWithCompanyAndStoreScopedBulkQueries() {
         var company = mock(Company.class);
         var store = mock(Store.class);
         var companyId = UUID.randomUUID();
-        var storeId = UUID.randomUUID();
         when(company.getId()).thenReturn(companyId);
         when(store.getId()).thenReturn(storeId);
         when(organization.currentCompany()).thenReturn(company);
@@ -63,8 +70,15 @@ class WarehouseInputReportServiceTest {
         var from = LocalDate.of(2026, 8, 1);
         var to = LocalDate.of(2026, 8, 31);
         var type = WarehouseInputDocumentType.FACTURA_ENTRADA;
-        when(inputs.listPage(50, "cursor", type, from, to))
-                .thenReturn(new PagedResult<>(List.of(first, second), "next", true));
+        var firstId = UUID.randomUUID();
+        var secondId = UUID.randomUUID();
+        when(first.id()).thenReturn(firstId);
+        when(second.id()).thenReturn(secondId);
+        when(reports.findPage(storeId, type, from, to, "cursor", 50))
+                .thenReturn(new WarehouseInputReportQueryRepository.Page(List.of(
+                        new WarehouseInputReportQueryRepository.Reference(firstId, from, "NATIVE"),
+                        new WarehouseInputReportQueryRepository.Reference(secondId, from, "NATIVE")), "next", true));
+        when(inputs.reportViews(List.of(firstId, secondId))).thenReturn(List.of(first, second));
         when(suppliers.findByCompanyIdAndIdIn(companyId, List.of(supplierId))).thenReturn(List.of(supplier));
         when(warehouses.findByStoreIdAndIdIn(storeId, List.of(warehouse.getId()))).thenReturn(List.of(warehouse));
 
@@ -78,7 +92,7 @@ class WarehouseInputReportServiceTest {
             assertThat(value.supplierName()).isEqualTo("PROVEEDOR SL");
             assertThat(value.warehouseName()).isEqualTo("GENERAL");
         });
-        verify(inputs).listPage(50, "cursor", type, from, to);
+        verify(inputs).reportViews(List.of(firstId, secondId));
         verify(suppliers).findByCompanyIdAndIdIn(companyId, List.of(supplierId));
         verify(warehouses).findByStoreIdAndIdIn(storeId, List.of(warehouse.getId()));
     }
@@ -88,9 +102,15 @@ class WarehouseInputReportServiceTest {
             "ALBARAN_ENTRADA,GESTION_PRODUCTO", "ALBARAN_ENTRADA,GESTION_CUENTAS",
             "ENTRADA_ALMACEN,GESTION_ALMACEN", "FACTURA_ENTRADA,ROLE_ADMIN"})
     void permitsTheAppropriateReadRoleWithoutGrantingOperationalAccess(WarehouseInputDocumentType type, String permission) {
-        when(inputs.listPage(50, null, type, null, null)).thenReturn(new PagedResult<>(List.of(), null, false));
+        if (type == WarehouseInputDocumentType.ENTRADA_ALMACEN) {
+            when(inputs.listPage(50, null, type, null, null)).thenReturn(new PagedResult<>(List.of(), null, false));
+        } else {
+            store();
+            when(reports.findPage(storeId, type, null, null, null, 50))
+                    .thenReturn(new WarehouseInputReportQueryRepository.Page(List.of(), null, false));
+        }
         assertThat(service.listPage(type, 50, null, null, null, auth(permission)).items()).isEmpty();
-        verifyNoInteractions(suppliers, warehouses, organization);
+        verifyNoInteractions(suppliers, warehouses);
     }
 
     @ParameterizedTest
@@ -106,14 +126,19 @@ class WarehouseInputReportServiceTest {
     @Test
     void missingReferencesStayNullInsteadOfLeakingIdsOrOtherTenants() {
         var input = mock(WarehouseInputView.class);
-        when(inputs.listPage(10, null, WarehouseInputDocumentType.ALBARAN_ENTRADA, null, null))
-                .thenReturn(new PagedResult<>(List.of(input), null, false));
+        store();
+        var id = UUID.randomUUID();
+        when(input.id()).thenReturn(id);
+        when(reports.findPage(storeId, WarehouseInputDocumentType.ALBARAN_ENTRADA, null, null, null, 10))
+                .thenReturn(new WarehouseInputReportQueryRepository.Page(List.of(
+                        new WarehouseInputReportQueryRepository.Reference(id, LocalDate.now(), "NATIVE")), null, false));
+        when(inputs.reportViews(List.of(id))).thenReturn(List.of(input));
         var row = service.listPage(WarehouseInputDocumentType.ALBARAN_ENTRADA, 10, null, null, null,
                 auth("GESTION_ALMACEN")).items().getFirst();
         assertThat(row.supplierCode()).isNull();
         assertThat(row.supplierName()).isNull();
         assertThat(row.warehouseName()).isNull();
-        verifyNoInteractions(suppliers, warehouses, organization);
+        verifyNoInteractions(suppliers, warehouses);
     }
 
     @Test

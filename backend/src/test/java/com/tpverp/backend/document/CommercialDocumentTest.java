@@ -198,6 +198,23 @@ class CommercialDocumentTest {
     }
 
     @Test
+    void preparingReplacementCannotClearAConfirmedDocumentOrTheReplacementItself() {
+        var draft = saleInvoice(new BigDecimal("20.00"));
+        var originalLine = draft.getLineas().getFirst();
+        assertThatThrownBy(() -> draft.clearPendingSaleDraftContent(draft))
+                .hasMessage("sales_document_draft_not_editable");
+        assertThat(draft.getLineas()).containsExactly(originalLine);
+        draft.confirm("FV-TEST", USER_ID, NOW, false);
+        var replacement = new CommercialDocument(draft.getTiendaId(), draft.getAlmacenId(),
+                CommercialDocumentType.FACTURA_VENTA, draft.getFecha(), USER_ID, BigDecimal.ZERO);
+        assertThatThrownBy(() -> draft.removePendingSaleDraftDependentLines(replacement))
+                .hasMessage("sales_document_draft_not_editable");
+        assertThatThrownBy(() -> draft.clearPendingSaleDraftContent(replacement))
+                .hasMessage("sales_document_draft_not_editable");
+        assertThat(draft.getLineas()).containsExactly(originalLine);
+    }
+
+    @Test
     void replacesDraftAndPreservesZeroRoundedDocumentAdjustment() {
         var storeId = UUID.randomUUID();
         var original = new CommercialDocument(storeId, UUID.randomUUID(),

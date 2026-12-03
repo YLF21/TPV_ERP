@@ -76,4 +76,27 @@ class DesktopAddressFieldOmissionPostgreSqlTest {
             }
         }
     }
+
+    @Test void optionalCountryKeepsFiscalAndPrimaryAddressEqualAfterImportOnlyForBlankCustomers() throws Exception {
+        try(var database=new DesktopImportPostgreSqlTestSupport();var connection=database.connection();var session=new DesktopMigrationSession()) {
+            UUID company=UUID.randomUUID(),store=UUID.randomUUID(),migration=UUID.randomUUID();
+            initializeStore(connection,company,store);session.open(archive(temporary.resolve("country-choice.BHB")));
+            var selected=plan(session,true,false);
+            selected.withObject("conversions").put("customerDefaultCountry","PT");
+            JsonNode simulation=JSON.valueToTree(session.simulate(selected,null));
+            assertTrue(simulation.path("accepted").asBoolean(),simulation.toString());
+            assertEquals(2,simulation.at("/counts/customerDefaultCountryApplied").asInt());
+            JsonNode reloaded=JSON.readTree(JSON.writeValueAsBytes(simulation.path("manifest"))).path("plan");
+            assertEquals(simulation.path("planSha256").asText(),session.planSha256(reloaded));
+            connection.setAutoCommit(false);
+            start(connection,migration,company,store,session.sourceSha256(),session.planSha256(reloaded));
+            new DesktopMasterImportWriter(connection,migration,company,store).write(session,reloaded,null);
+            assertEquals(2,scalar(connection,"select count(*) from cliente where pais='PT'"));
+            assertEquals(2,scalar(connection,"select count(*) from cliente where pais='ES'"));
+            assertEquals(0,scalar(connection,"select count(*) from cliente where pais is distinct from addresses_json->0->'address'->>'country'"));
+            assertEquals(1,scalar(connection,"select count(*) from proveedor where pais is null and addresses_json->0->'address'->'country'='null'::jsonb"));
+            assertEquals(1,scalar(connection,"select count(*) from cliente c cross join lateral jsonb_array_elements(c.addresses_json) a where a->'address'->>'address'='Branch 232' and a->'address'->'country'='null'::jsonb"));
+            connection.rollback();
+        }
+    }
 }

@@ -425,7 +425,10 @@ public class CustomerPendingSaleService {
             throw new IllegalStateException("pending_sale_checkout_idempotency_conflict");
         }
         if (!checkout.isCompleted()) return Optional.empty();
-        return Optional.of(documents.find(checkout.getDocumentId()));
+        // Controllers assemble the response after this transaction commits. A replay
+        // loads an existing aggregate, so its lazy lines and payment methods must be
+        // materialized before it leaves the persistence context, just like a detail read.
+        return Optional.of(documents.findDetailed(checkout.getDocumentId()));
     }
 
     private CommercialDocument authoritativeQuote(

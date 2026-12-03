@@ -60,6 +60,10 @@ public class SalesActivityExcelExportService {
             row++;
             row = dailyColumns(sheet, row, styles);
             row = dailyBand(sheet, row, "TOTAL TIENDA", styles.section());
+            if (summary.migratedSales() != null) {
+                row = dailyValue(sheet, row, "Ventas migradas (sin desglose de cobro)", null,
+                        summary.migratedSales().total(), false, styles);
+            }
             row = dailySummaryBlock(sheet, row, summary.netSalesTotal(),
                     summary.paymentMethods(), summary.counts(), styles);
             for (var user : summary.users()) {
@@ -352,7 +356,7 @@ public class SalesActivityExcelExportService {
             var total = totals.createCell(totalColumn);
             total.setCellValue((grouping == SalesActivityPrintGrouping.DAY
                     ? dailyValues.stream().map(com.tpverp.backend.document.SalesActivityDailyRowView::total)
-                    : values.stream().map(SalesActivityDocumentRowView::total))
+                    : values.stream().map(SalesActivityDocumentRowView::aggregateTotal))
                     .reduce(BigDecimal.ZERO, BigDecimal::add).doubleValue());
             for (int column = 0; column < columns.length; column++) {
                 totals.getCell(column, org.apache.poi.ss.usermodel.Row.MissingCellPolicy.CREATE_NULL_AS_BLANK)
@@ -525,6 +529,12 @@ public class SalesActivityExcelExportService {
     }
 
     private static String displayStatus(SalesActivityDocumentRowView value) {
+        if (value.status() == com.tpverp.backend.document.DocumentStatus.HISTORICO) {
+            return "HISTORICO" + (value.kind() == SalesActivityDocumentRowView.SalesActivityKind.CANCELLED
+                    ? " - ANULADO" : value.kind() == SalesActivityDocumentRowView.SalesActivityKind.RETURN
+                    ? " - DEVOLUCION" : "")
+                    + (value.includedInAggregates() ? "" : " - NO COMPUTABLE");
+        }
         return switch (value.kind()) {
             case SALE -> value.status().name();
             case RETURN -> "DEVOLUCION";

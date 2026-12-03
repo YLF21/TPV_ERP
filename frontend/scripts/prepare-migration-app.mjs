@@ -27,6 +27,8 @@ fs.mkdirSync(path.join(staging, "desktop"), { recursive: true });
 for (const name of ["migration-main.cjs", "migration-preload.cjs", "migration-protocol.cjs", "migration-profile.cjs"]) {
   fs.copyFileSync(path.join(root, "desktop", name), path.join(staging, "desktop", name));
 }
+fs.mkdirSync(path.join(staging, "shared"));
+fs.copyFileSync(path.join(root, "shared/iso-country-codes.json"), path.join(staging, "shared/iso-country-codes.json"));
 fs.cpSync(dist, path.join(staging, "apps/app-migration/dist"), { recursive: true, filter: (file) => !file.endsWith(".map") });
 fs.mkdirSync(path.join(staging, "engine"));
 fs.copyFileSync(jar, path.join(staging, "engine/migracion-datos.jar"));

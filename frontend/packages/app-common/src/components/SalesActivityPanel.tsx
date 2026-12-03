@@ -12,6 +12,7 @@ import {
 import { formatEuroAmount, localeTag } from "../money";
 import type { AppKind, LocaleCode, TerminalContext } from "../types";
 import { TableLayoutHeaderCell } from "./TableLayoutHeaderCell";
+import { MigratedDocumentDetailDialog } from "./MigratedDocumentDetailDialog";
 import { ErpFilterChips } from "./ErpFilterChips";
 import { visibleTableColumns, type TableColumnDefinition } from "./tableLayoutPreferences";
 import { sortTableRows, useTableSortPreference } from "./tableSorting";
@@ -52,6 +53,7 @@ type DailySummary = {
   paymentMethods: PaymentTotal[];
   counts: ActivityCounts;
   users: DailyUserSummary[];
+  migratedSales?: { total: number | string; sales: number; returns: number; cancelled: number };
   currentDate?: string;
   operations?: {
     collectedCurrent: number | string;
@@ -78,6 +80,7 @@ type DocumentRow = {
   kind: "SALE" | "RETURN" | "CANCELLED";
   status: string;
   total: number | string;
+  includedInAggregates?: boolean;
 };
 
 type DocumentPage = {
@@ -201,6 +204,7 @@ function base64Bytes(value: string) {
 }
 
 function statusLabel(row: DocumentRow, t: ReturnType<typeof createSalesActivityTranslator>) {
+  if (row.status === "HISTORICO") return t("migratedStatus");
   if (row.kind === "RETURN") return t("returnStatus");
   if (row.kind === "CANCELLED") return t("cancelledStatus");
   return row.status === "CONFIRMADO" ? t("saleStatus") : row.status;
@@ -221,6 +225,7 @@ export function SalesActivityPanel({
   const [dailyDate, setDailyDate] = useState("");
   const [daily, setDaily] = useState<DailySummary | null>(null);
   const [rows, setRows] = useState<DocumentRow[]>([]);
+  const [migratedDetailId, setMigratedDetailId] = useState<string | null>(null);
   const [page, setPage] = useState<DocumentPage | null>(null);
   const [dailyRows, setDailyRows] = useState<DailyDocumentRow[]>([]);
   const [dailyPage, setDailyPage] = useState<DailyDocumentPage | null>(null);
@@ -625,6 +630,12 @@ export function SalesActivityPanel({
           <span>{t("total")}</span>
           <strong>{formatEuroAmount(summary.netSalesTotal, locale)}</strong>
         </div>
+        {primary && daily?.migratedSales
+          && (daily.migratedSales.sales + daily.migratedSales.returns + daily.migratedSales.cancelled) > 0
+          && <div className="sales-daily-migrated">
+            <span>{t("migratedSales")}</span>
+            <strong>{formatEuroAmount(daily.migratedSales.total, locale)}</strong>
+          </div>}
       </div>
       <div className="sales-daily-counts">
         <div><span>{t("sales")}</span><strong>{summary.counts.sales}</strong></div>
@@ -693,7 +704,8 @@ export function SalesActivityPanel({
       return row.paymentMethods.map((method) => paymentLabel(method, t)).join(", ");
     }
     if (columnKey === "status") return <span
-      className={`sales-document-status sales-document-status--${row.kind.toLowerCase()}`}
+      className={`sales-document-status sales-document-status--${row.status === "HISTORICO" ? "migrated" : row.kind.toLowerCase()}`}
+      title={row.status === "HISTORICO" && row.includedInAggregates === false ? t("migratedNotCounted") : undefined}
     >
       {statusLabel(row, t)}
     </span>;
@@ -863,7 +875,16 @@ export function SalesActivityPanel({
             </TableLayoutHeaderCell>;
           })}</tr></thead>
           <tbody>{sortedDocumentRows.map((row) => <tr key={row.id} data-sales-activity-row
-            tabIndex={app !== "pda" ? 0 : undefined} onKeyDown={navigateRow} className={`sales-document-row--${row.kind.toLowerCase()}`}>
+            tabIndex={app !== "pda" || row.status === "HISTORICO" ? 0 : undefined}
+            onDoubleClick={() => { if (row.status === "HISTORICO") setMigratedDetailId(row.id); }}
+            onKeyDown={(event) => {
+              if (row.status === "HISTORICO" && event.key === "Enter"
+                && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) {
+                event.preventDefault();
+                setMigratedDetailId(row.id);
+              } else navigateRow(event);
+            }}
+            className={`sales-document-row--${row.kind.toLowerCase()}${row.status === "HISTORICO" ? " sales-document-row--migrated" : ""}`}>
             {visibleDocumentColumns.map((column) => <td
               key={column.key}
               className={column.key === "total" ? "sales-documents-column--total" : ""}
@@ -892,6 +913,8 @@ export function SalesActivityPanel({
 
   return <section className={`sales-activity-panel sales-activity-panel--${mode}${app !== "pda" ? " sales-activity-panel--desktop" : ""}`}>
     {mode === "daily" ? dailyContent() : documentsContent()}
+    {migratedDetailId && <MigratedDocumentDetailDialog documentId={migratedDetailId}
+      locale={locale} token={token} request={request} onClose={() => setMigratedDetailId(null)} />}
     {notice && <div className={`sales-activity-notice sales-activity-notice--${notice.kind}`} role={notice.kind === "error" ? "alert" : "status"}>{notice.key ? t(notice.key) : notice.text}</div>}
   </section>;
 }

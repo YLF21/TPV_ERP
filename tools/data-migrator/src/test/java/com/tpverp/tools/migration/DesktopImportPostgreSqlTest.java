@@ -179,6 +179,96 @@ class DesktopImportPostgreSqlTest {
         }
     }
 
+    @Test void adoptsOnlyTheSingleActiveSourceGeneralAndKeepsStockOnTheNativeDefault() throws Exception {
+        var general = new LinkedHashMap<>(MasterDataTestFixtures.warehouse("01")); general.put("NombreES", "GENERAL");
+        var secondary = new LinkedHashMap<>(MasterDataTestFixtures.warehouse("02")); secondary.put("NombreES", "Reserva");
+        Path source = createWarehouseSource(temporary.resolve("warehouse-general.BHB"), List.of(general, secondary),
+                List.of(MasterDataTestFixtures.stock("01", "000001", "-2.5000"),
+                        MasterDataTestFixtures.stock("02", "000001", "3.0000")));
+        try (var database = new DesktopImportPostgreSqlTestSupport(); var connection = database.connection();
+                var session = new DesktopMigrationSession()) {
+            UUID company = UUID.randomUUID(), store = UUID.randomUUID(), migration = UUID.randomUUID();
+            initializeStore(connection, company, store);
+            session.open(source);
+            JsonNode plan = new DesktopGatewayFreshInstallationPostgreSqlTest().plan(session.sourceSha256());
+            JsonNode resolution = syntheticPartyResolution(session);
+            assertTrue(json.valueToTree(session.simulate(plan, resolution)).path("accepted").asBoolean());
+            connection.setAutoCommit(false);
+            start(connection, migration, company, store, session.sourceSha256(), session.planSha256(plan));
+            new DesktopMasterImportWriter(connection, migration, company, store).write(session, plan, resolution);
+            assertEquals(1, scalar(connection, "select count(*) from almacen where id='" + store + "' and predeterminado and activo and nombre='GENERAL'"));
+            assertEquals(2, scalar(connection, "select count(*) from almacen where tienda_id='" + store + "'"));
+            assertEquals(2, scalar(connection, "select count(*) from migracion_correspondencia where entidad_destino='ALMACEN'"));
+            assertEquals(1, scalar(connection, "select count(*) from migracion_correspondencia where entidad_destino='ALMACEN' and identificador_origen='01' and identificador_destino='" + store + "'"));
+            assertEquals(1, scalar(connection, "select count(*) from existencia where almacen_id='" + store + "' and cantidad=-2.500"));
+            assertEquals(1, scalar(connection, "select count(*) from existencia e join almacen a on a.id=e.almacen_id where a.nombre='Reserva' and e.cantidad=3.000"));
+            assertEquals(1, scalar(connection, "select count(*) from producto_identificador where tipo='CODIGO' and valor='00999'"));
+            assertEquals(1, scalar(connection, "select count(*) from producto where nombre='Product'"));
+            connection.rollback();
+        }
+    }
+
+    @Test void keepsHomonymousSourceWarehousesSeparateFromEachOtherAndNativeGeneral() throws Exception {
+        var first = new LinkedHashMap<>(MasterDataTestFixtures.warehouse("01")); first.put("NombreES", "GENERAL");
+        var second = new LinkedHashMap<>(MasterDataTestFixtures.warehouse("02")); second.put("NombreES", " general ");
+        Path source = createWarehouseSource(temporary.resolve("warehouse-homonyms.BHB"), List.of(first, second),
+                List.of(MasterDataTestFixtures.stock("01", "000001", "-2.5000"),
+                        MasterDataTestFixtures.stock("02", "000001", "3.0000")));
+        try (var database = new DesktopImportPostgreSqlTestSupport(); var connection = database.connection();
+                var session = new DesktopMigrationSession()) {
+            UUID company = UUID.randomUUID(), store = UUID.randomUUID(), migration = UUID.randomUUID();
+            initializeStore(connection, company, store);
+            session.open(source);
+            JsonNode plan = new DesktopGatewayFreshInstallationPostgreSqlTest().plan(session.sourceSha256());
+            JsonNode resolution = syntheticPartyResolution(session);
+            assertTrue(json.valueToTree(session.simulate(plan, resolution)).path("accepted").asBoolean());
+            connection.setAutoCommit(false);
+            start(connection, migration, company, store, session.sourceSha256(), session.planSha256(plan));
+            new DesktopMasterImportWriter(connection, migration, company, store).write(session, plan, resolution);
+            assertEquals(3, scalar(connection, "select count(*) from almacen where tienda_id='" + store + "'"));
+            assertEquals(1, scalar(connection, "select count(*) from almacen where id='" + store + "' and predeterminado and nombre='GENERAL'"));
+            assertEquals(2, scalar(connection, "select count(*) from almacen where tienda_id='" + store + "' and not predeterminado and nombre ilike '%[origen %'"));
+            assertEquals(2, scalar(connection, "select count(*) from almacen where tienda_id='" + store + "' and not predeterminado and notas like 'Migración de datos · almacén origen % · nombre original: %'"));
+            assertEquals(2, scalar(connection, "select count(distinct identificador_destino) from migracion_correspondencia where entidad_destino='ALMACEN'"));
+            assertEquals(0, scalar(connection, "select count(*) from existencia where almacen_id='" + store + "'"));
+            assertEquals(1, scalar(connection, "select count(*) from existencia e join migracion_correspondencia m on m.identificador_destino=e.almacen_id where m.entidad_destino='ALMACEN' and m.identificador_origen='01' and e.cantidad=-2.500"));
+            assertEquals(1, scalar(connection, "select count(*) from existencia e join migracion_correspondencia m on m.identificador_destino=e.almacen_id where m.entidad_destino='ALMACEN' and m.identificador_origen='02' and e.cantidad=3.000"));
+            connection.rollback();
+        }
+    }
+
+    @Test void doesNotAdoptAnInactiveSourceGeneral() throws Exception {
+        var blocked = new LinkedHashMap<>(MasterDataTestFixtures.warehouse("01"));
+        blocked.put("NombreES", "GENERAL"); blocked.put("Bloqueado", "1");
+        Path source = createWarehouseSource(temporary.resolve("warehouse-blocked.BHB"), List.of(blocked),
+                List.of(MasterDataTestFixtures.stock("01", "000001", "-2.5000")));
+        try (var database = new DesktopImportPostgreSqlTestSupport(); var connection = database.connection();
+                var session = new DesktopMigrationSession()) {
+            UUID company = UUID.randomUUID(), store = UUID.randomUUID(), migration = UUID.randomUUID();
+            initializeStore(connection, company, store);
+            session.open(source);
+            JsonNode plan = new DesktopGatewayFreshInstallationPostgreSqlTest().plan(session.sourceSha256());
+            JsonNode resolution = syntheticPartyResolution(session);
+            connection.setAutoCommit(false);
+            start(connection, migration, company, store, session.sourceSha256(), session.planSha256(plan));
+            new DesktopMasterImportWriter(connection, migration, company, store).write(session, plan, resolution);
+            assertEquals(1, scalar(connection, "select count(*) from almacen where id='" + store + "' and predeterminado and activo and nombre='GENERAL'"));
+            assertEquals(1, scalar(connection, "select count(*) from almacen where tienda_id='" + store + "' and not predeterminado and not activo and nombre like 'GENERAL [origen %'"));
+            assertEquals(0, scalar(connection, "select count(*) from existencia where almacen_id='" + store + "'"));
+            assertEquals(1, scalar(connection, "select count(*) from existencia e join almacen a on a.id=e.almacen_id where not a.predeterminado and e.cantidad=-2.500"));
+            connection.rollback();
+        }
+    }
+
+    private JsonNode syntheticPartyResolution(DesktopMigrationSession session) {
+        var resolution = (tools.jackson.databind.node.ObjectNode) json.valueToTree(session.resolutions());
+        for (var party : resolution.path("parties")) {
+            ((tools.jackson.databind.node.ObjectNode) party).put("resolvedDocumentType", "OTRO")
+                    .put("resolvedDocumentNumber", party.path("kind").asText() + "-" + party.path("sourceId").asText());
+        }
+        return resolution;
+    }
+
     static void initializeStore(Connection connection, UUID company, UUID store) {
         update(connection, """
                 insert into empresa(id,tax_id,razon_social,domicilio_fiscal)
@@ -224,6 +314,20 @@ class DesktopImportPostgreSqlTest {
 
     private static Path createSource(Path source, int productCount, boolean includeOpeningDebts, boolean includeHistoricalTax,
             java.util.function.Consumer<List<Map<String, String>>> customizeProducts) throws Exception {
+        return createSource(source, productCount, includeOpeningDebts, includeHistoricalTax, customizeProducts, tables -> {});
+    }
+
+    private static Path createWarehouseSource(Path source, List<Map<String, String>> warehouses,
+            List<Map<String, String>> stock) throws Exception {
+        return createSource(source, 1, false, false, products -> {}, tables -> {
+            tables.put("almacen", warehouses);
+            tables.put("stock", stock);
+        });
+    }
+
+    private static Path createSource(Path source, int productCount, boolean includeOpeningDebts, boolean includeHistoricalTax,
+            java.util.function.Consumer<List<Map<String, String>>> customizeProducts,
+            java.util.function.Consumer<Map<String, List<Map<String, String>>>> customizeTables) throws Exception {
         if (productCount < 1 || productCount > 10_000) throw new IllegalArgumentException("TEST_PRODUCT_COUNT_INVALID");
         Map<String, List<Map<String, String>>> tables = new LinkedHashMap<>();
         tables.put("ivatipo", List.of(MasterDataTestFixtures.vatType("01")));
@@ -273,6 +377,7 @@ class DesktopImportPostgreSqlTest {
             tables.put("ticketsincobrado", List.of(customerDebt));
             tables.put("otrosinpagado", List.of(supplierDebt));
         }
+        customizeTables.accept(tables);
         MasterDataTestFixtures.createArchive(source, tables); return source;
     }
 

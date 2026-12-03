@@ -30,12 +30,15 @@ public class DocumentReportDateOptionsService {
     private final VoucherRepository vouchers;
     private final CurrentOrganization organization;
     private final Clock clock;
+    private final CustomerDocumentReportQueryRepository customerReports;
+    private final WarehouseInputReportQueryRepository purchaseReports;
 
     public DocumentReportDateOptionsService(CommercialDocumentRepository documents,
             WarehouseInputRepository inputs, WarehouseOutputRepository outputs,
             WarehouseTransferDocumentRepository transfers, StockAdjustmentHistoryRepository adjustments,
             StockCountRepository counts, VoucherRepository vouchers,
-            CurrentOrganization organization, Clock clock) {
+            CurrentOrganization organization, Clock clock, CustomerDocumentReportQueryRepository customerReports,
+            WarehouseInputReportQueryRepository purchaseReports) {
         this.documents = documents;
         this.inputs = inputs;
         this.outputs = outputs;
@@ -45,6 +48,8 @@ public class DocumentReportDateOptionsService {
         this.vouchers = vouchers;
         this.organization = organization;
         this.clock = clock;
+        this.customerReports = customerReports;
+        this.purchaseReports = purchaseReports;
     }
 
     @Transactional(readOnly = true)
@@ -87,6 +92,17 @@ public class DocumentReportDateOptionsService {
             case "stockCounts" -> counts.findFirstReportDate(store.getId());
             default -> throw new IllegalArgumentException("Informe de documentos no valido");
         };
+        if (report.equals("tickets") || report.equals("invoices")) {
+            var historyDate = customerReports.firstMigratedSalesDate(store.getId(), report.equals("tickets")
+                    ? EnumSet.of(CommercialDocumentType.TICKET)
+                    : EnumSet.of(CommercialDocumentType.FACTURA_VENTA, CommercialDocumentType.RECTIFICATIVA_VENTA));
+            if (historyDate != null && (earliest == null || historyDate.isBefore(earliest))) earliest = historyDate;
+        }
+        if (report.equals("inputDeliveryNotes") || report.equals("inputInvoices")) {
+            var historyDate = purchaseReports.firstMigratedDate(store.getId(), report.equals("inputDeliveryNotes")
+                    ? WarehouseInputDocumentType.ALBARAN_ENTRADA : WarehouseInputDocumentType.FACTURA_ENTRADA);
+            if (historyDate != null && (earliest == null || historyDate.isBefore(earliest))) earliest = historyDate;
+        }
         return new DateOptions(earliest == null || earliest.isAfter(current) ? current : earliest, current);
     }
 

@@ -35,6 +35,7 @@ export type MigrationRule = RuleBase & (
   | { type: "DECIMAL_ROUNDING"; fields: string[]; scale: number; rounding: Rounding }
 );
 export type MigrationPlan = { version: 1; sourceSha256: string; rules: MigrationRule[]; sourceOnlyTables?: string[];
+  conversions?: { customerDefaultCountry?: string };
   openPriceBootstrap?: { rowId: string; sourceCode: "0"; sourceName: string; targetTaxPercent: string };
   sourceOnlyParties?: { cliente?: number[]; proveedor?: number[] };
   sourceOnlyTypoCustomers?: number[];
@@ -80,6 +81,7 @@ export type Simulation = {
   validationBlocking: number;
   pendingResolutions: number;
   sourceSha256: string; planSha256: string; manifest: unknown;
+  conversionImpacts?: { customerDefaultCountry?: { country: string; customers: number } };
   counts: { rows: number; changed: number; blocked: number; warnings: number };
   sourceOnlyParties?: { status: "SOLO_ORIGEN"; customers: number; suppliers: number; supplierContacts?: number;
     productSupplierLinks: number; evidenceSha256?: string };

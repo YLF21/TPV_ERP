@@ -66,6 +66,45 @@ class DesktopAddressFieldOmissionTest {
         }
     }
 
+    @Test void chosenCountryFillsOmittedCustomerFiscalCountryButNotSupplierOrSecondaryAddresses() throws Exception {
+        try(var session=new DesktopMigrationSession()) {
+            session.open(archive(temporary.resolve("country-choice.BHB")));
+            var selected=plan(session,true,false);
+            selected.withObject("conversions").put("customerDefaultCountry","ES");
+            JsonNode simulation=JSON.valueToTree(session.simulate(selected,null));
+            assertEquals(2,simulation.at("/counts/customerDefaultCountryApplied").asInt());
+            assertEquals("ES",simulation.at("/conversionImpacts/customerDefaultCountry/country").asText());
+            assertEquals(2,simulation.at("/conversionImpacts/customerDefaultCountry/customers").asInt());
+            assertTrue(simulation.path("accepted").asBoolean(),simulation.toString());
+            var safety=DesktopPartyImportSafety.inspect(session,selected,null,DesktopPartyOmissions.inspect(session,selected));
+            safety.requireSafe();
+            for(String owner:List.of("cliente:1","cliente:2")) {
+                assertNull(safety.defaultCountry(owner)); // Source evidence remains omitted, not rewritten.
+                assertEquals("ES",safety.customerCountry(owner));
+                var addresses=JSON.readTree(safety.addressesJson(owner,UUID.randomUUID(),UUID.randomUUID()));
+                assertEquals("ES",addresses.get(0).path("address").path("country").asText());
+                for(int i=1;i<addresses.size();i++) assertTrue(addresses.get(i).path("address").path("country").isNull());
+            }
+            assertEquals("ES",safety.customerCountry("cliente:3"));
+            assertEquals("ES",safety.customerCountry("cliente:4"));
+            assertNull(safety.defaultCountry("proveedor:1"));
+            assertTrue(JSON.readTree(safety.addressesJson("proveedor:1",UUID.randomUUID(),UUID.randomUUID()))
+                    .get(0).path("address").path("country").isNull());
+        }
+    }
+
+    @Test void chosenCountryDoesNotConcealUnresolvedSourceCountry() throws Exception {
+        try(var session=new DesktopMigrationSession()) {
+            session.open(archive(temporary.resolve("unresolved-country.BHB")));
+            var selected=plan(session,false,false);
+            selected.withObject("conversions").put("customerDefaultCountry","ES");
+            JsonNode simulation=JSON.valueToTree(session.simulate(selected,null));
+            assertFalse(simulation.path("accepted").asBoolean());
+            assertTrue(simulation.path("issues").toString().contains("PARTY_ADDRESS_COUNTRY_UNRESOLVED"));
+            assertEquals(0,simulation.at("/counts/customerDefaultCountryApplied").asInt());
+        }
+    }
+
     @Test void rejectsChangedSourceMissingRowsAndBroadOrWrongFieldRules() throws Exception {
         try(var session=new DesktopMigrationSession()) {
             session.open(archive(temporary.resolve("source.BHB")));

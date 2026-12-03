@@ -117,10 +117,11 @@ final class LegacyArchiveTableReader {
         int expectedColumns = definition.physicalColumns().size();
         long logicalRowNumber = 0;
         long reconstructedRows = 0;
-        try (var reader = new LegacyFixedWidthRowReader(new InputStreamReader(
+        try (var reader = LegacyFixedWidthRowReader.forTable(new InputStreamReader(
                 new SevenZEntryInputStream(sevenZ), StandardCharsets.UTF_8.newDecoder()
                         .onMalformedInput(CodingErrorAction.REPORT)
-                        .onUnmappableCharacter(CodingErrorAction.REPORT)), expectedColumns)) {
+                        .onUnmappableCharacter(CodingErrorAction.REPORT)), table,
+                        definition.physicalColumns(), expectedColumns)) {
             LegacyFixedWidthRowReader.Row parsedRow;
             while ((parsedRow = reader.nextRow()) != null) {
                 List<String> values = parsedRow.values();

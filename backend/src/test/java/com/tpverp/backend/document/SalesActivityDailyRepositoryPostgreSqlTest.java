@@ -1,12 +1,17 @@
 package com.tpverp.backend.document;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.tpverp.backend.persistence.FlywayPostgreSqlConfiguration;
 import java.math.BigDecimal;
 import java.sql.DriverManager;
 import java.time.LocalDate;
 import java.util.UUID;
+import java.util.ArrayList;
+import com.tpverp.backend.organization.CurrentOrganization;
+import com.tpverp.backend.organization.Store;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -15,6 +20,7 @@ import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabas
 import org.springframework.context.annotation.Import;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -107,6 +113,110 @@ class SalesActivityDailyRepositoryPostgreSqlTest {
         assertThat(totals.getTicketCount()).isEqualTo(3L);
         assertThat(totals.getInvoiceCount()).isEqualTo(4L);
         assertThat(totals.getTotal()).isEqualByComparingTo("16.00");
+    }
+
+    @Test
+    void mergesNativeAndHistoricalBooksWithStablePaginationAndDeduplicatedTotals() {
+        var fixture = insertFixture();
+        var storeId = fixture.primary().storeId();
+        var companyId = jdbc.queryForObject("select empresa_id from tienda where id = ?", UUID.class, storeId);
+        var migrationId = UUID.randomUUID();
+        var date = LocalDate.of(2020, 6, 12);
+        var previous = date.minusDays(1);
+        jdbc.execute("create temporary table migracion_origen(id uuid,empresa_id uuid,tienda_id uuid,estado text) on commit drop");
+        jdbc.update("insert into pg_temp.migracion_origen values (?, ?, ?, 'INICIADA')",
+                migrationId, companyId, storeId);
+        var historicalTicket = insertHistory(storeId, companyId, migrationId, "ticket", "ORIGINAL-T",
+                date, "20.00", true, false);
+        var historicalInvoice = insertHistory(storeId, companyId, migrationId, "factura", "ORIGINAL-F",
+                date, "20.00", false, false);
+        jdbc.update("""
+                insert into documento_relacion(documento_id,origen_id,tipo,origen_externo)
+                values (?,?,'FACTURA_DE',jsonb_build_object('migracion_id',?::text,'empresa_id',?::text))
+                """, historicalInvoice, historicalTicket, migrationId, companyId);
+        insertHistory(storeId, companyId, migrationId, "ticket", "RETURN", date, "-3.00", true, false);
+        insertHistory(storeId, companyId, migrationId, "ticket", "CANCELLED", date, "8.00", false, true);
+        insertHistory(storeId, companyId, migrationId, "ticket", "PREVIOUS", previous, "7.00", true, false);
+        insertHistory(storeId, companyId, migrationId, "extra", "NOT-AN-INVOICE", date, "99.00", true, false);
+
+        var history = new SalesActivityHistoryRepository(new NamedParameterJdbcTemplate(jdbc));
+        assertThat(history.documents(storeId, previous, date, null, null, null, 20)).isEmpty();
+        jdbc.update("""
+                update tienda set migracion_datos = jsonb_build_object('id',?::text,
+                    'estado','COMPLETADA','tiendaId',id::text,'empresaId',empresa_id::text) where id = ?
+                """, migrationId, storeId);
+        var nativeId = insertDocument(fixture.primary(), CommercialDocumentType.TICKET,
+                DocumentStatus.CONFIRMADO, "NATIVE", date, "10.00");
+        insertDocument(fixture.secondary(), CommercialDocumentType.TICKET,
+                DocumentStatus.CONFIRMADO, "OTHER-STORE", date, "1000.00");
+        var store = mock(Store.class);
+        when(store.getId()).thenReturn(storeId);
+        when(store.getTimezone()).thenReturn("Atlantic/Canary");
+        var organization = mock(CurrentOrganization.class);
+        when(organization.currentStore()).thenReturn(store);
+        var service = new SalesActivityReportService(documents, mock(DocumentRelationRepository.class),
+                mock(RefundTenderRepository.class), mock(DocumentPaymentRepository.class),
+                mock(DocumentAttributionResolver.class), organization, null, history);
+
+        var seen = new ArrayList<SalesActivityDocumentRowView>();
+        String cursor = null;
+        do {
+            var page = service.documents(previous, date, 1, cursor);
+            assertThat(page.total()).isEqualByComparingTo("34.00");
+            assertThat(page.ticketCount()).isEqualTo(5);
+            assertThat(page.invoiceCount()).isEqualTo(1);
+            seen.addAll(page.items());
+            cursor = page.nextCursor();
+            assertThat(seen).hasSizeLessThanOrEqualTo(6);
+        } while (cursor != null);
+        assertThat(seen).hasSize(6);
+        assertThat(seen).extracting(SalesActivityDocumentRowView::id).doesNotHaveDuplicates();
+        assertThat(seen.getFirst().id()).isEqualTo(nativeId);
+        assertThat(seen).filteredOn(row -> row.id().equals(historicalInvoice)).singleElement().satisfies(row -> {
+            assertThat(row.status()).isEqualTo(DocumentStatus.HISTORICO);
+            assertThat(row.invoiceNumber()).isEqualTo("ORIGINAL-F");
+            assertThat(row.total()).isEqualByComparingTo("20.00");
+            assertThat(row.aggregateTotal()).isZero();
+            assertThat(row.includedInAggregates()).isFalse();
+            assertThat(row.occurredAt()).isNull();
+            assertThat(row.paymentMethods()).isEmpty();
+            assertThat(row.userId()).isNull();
+            assertThat(row.userName()).isEmpty();
+        });
+        assertThat(service.allDocuments(previous, date)).isEqualTo(seen);
+        var days = service.dailyDocuments(previous, date, 1, null);
+        assertThat(days.total()).isEqualByComparingTo("34.00");
+        assertThat(days.items()).singleElement().satisfies(row -> {
+            assertThat(row.date()).isEqualTo(date);
+            assertThat(row.total()).isEqualByComparingTo("27.00");
+            assertThat(row.ticketCount()).isEqualTo(4);
+            assertThat(row.invoiceCount()).isEqualTo(1);
+        });
+        assertThat(service.dailyDocuments(previous, date, 1, days.nextCursor()).items())
+                .singleElement().satisfies(row -> assertThat(row.total()).isEqualByComparingTo("7.00"));
+        assertThat(service.allDailyDocuments(previous, date)).hasSize(2);
+        assertThat(service.filterOptions().earliestDate()).isEqualTo(previous);
+        var contribution = history.dailyContribution(storeId, date);
+        assertThat(contribution.total()).isEqualByComparingTo("17.00");
+        assertThat(contribution.sales()).isEqualTo(1);
+        assertThat(contribution.returns()).isEqualTo(1);
+        assertThat(contribution.cancelled()).isEqualTo(1);
+        assertThat(history.documents(fixture.secondary().storeId(), previous, date, null, null, null, 20)).isEmpty();
+    }
+
+    private UUID insertHistory(UUID storeId, UUID companyId, UUID migrationId, String table,
+            String number, LocalDate date, String total, boolean included, boolean cancelled) {
+        var id = UUID.randomUUID();
+        jdbc.update("""
+                insert into documento(id,tienda_id,tipo,estado,fecha,creado_en,total,base_total,impuesto_total,origen_externo)
+                values (?, ?, ?, 'HISTORICO', ?, now(), ?, null, null,
+                    jsonb_build_object('migracion_id',?::text,'empresa_id',?::text,'categoria','VENTA',
+                        'tabla',?::text,'id',?::text,'numero',?::text,'anulado',?::boolean,
+                        'incluir_en_agregados',?::boolean,'sha256',?::text,'fuente','{}'::jsonb))
+                """, id, storeId, "ticket".equals(table) ? "TICKET" : "FACTURA_VENTA", date,
+                new BigDecimal(total), migrationId, companyId, table, number, number, cancelled, included,
+                "A".repeat(64));
+        return id;
     }
 
     private Fixture insertFixture() {

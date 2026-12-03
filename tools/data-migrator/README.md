@@ -13,6 +13,16 @@ Las modificaciones se entregan juntas: no hay modos de importación parcial.
 Consulte la [guía operativa](GUIA_TECNICO.md), el [resultado de la entrega](VALIDACION_ENTREGA_V308.md)
 y el [ensayo del paquete Windows](PACKAGED_E2E.md).
 
+**País fiscal opcional de clientes.** Seleccione la tabla de clientes y abra
+**Conversiones → País de clientes sin país fiscal**. La opción inicial, «No
+asignar país», conserva el comportamiento anterior. Si elige, por ejemplo,
+España (ES), vuelva a simular antes de importar. Se cuentan fichas de destino
+tras las unificaciones, no filas del fichero original. Se completa solo el
+país que falte en la dirección fiscal principal y en su reflejo en la libreta.
+No se sustituyen países existentes ni se modifican direcciones adicionales,
+proveedores o documentos históricos. No se resuelven automáticamente países
+de origen inválidos ni se deducen los demás datos necesarios para facturar.
+
 Para trasladarlo a otro equipo técnico, después de construir y comprobar el
 paquete, `Crear-paquete-tecnico.ps1` comprime únicamente el directorio
 `win-unpacked`, sin perfiles ni datos de ensayo. Verifica el número de

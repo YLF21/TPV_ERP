@@ -270,6 +270,56 @@ class DocumentServiceTest {
     }
 
     @Test
+    void draftUpdateFlushesOldLinesBeforeInstallingQuotedReplacement() {
+        var draft = draft(CommercialDocumentType.FACTURA_VENTA);
+        var replacement = draft(CommercialDocumentType.FACTURA_VENTA);
+        var command = command(CommercialDocumentType.FACTURA_VENTA);
+        var dueDate = command.fecha().plusDays(30);
+        var auth = authentication();
+        var spiedService = org.mockito.Mockito.spy(service);
+        when(documentRepository.findLockedDocument(draft.getId(), store.getId()))
+                .thenReturn(Optional.of(draft));
+        doReturn(replacement).when(spiedService).quotePendingSale(command, dueDate, auth);
+        org.mockito.Mockito.doCallRealMethod().when(documentRepository)
+                .replacePendingSaleDraft(same(draft), same(replacement));
+        doAnswer(invocation -> {
+            assertThat(draft.getLineas()).isEmpty();
+            assertThat(draft.getAjustes()).isEmpty();
+            return null;
+        }).when(documentRepository).flush();
+
+        var saved = spiedService.updatePendingSaleDraft(draft.getId(), draft.getVersion(), command, dueDate, auth);
+
+        assertThat(saved).isSameAs(draft);
+        assertThat(saved.getLineas()).hasSize(replacement.getLineas().size());
+        assertThat(saved.getTotal()).isEqualByComparingTo(replacement.getTotal());
+        var order = inOrder(documentRepository);
+        order.verify(documentRepository).findLockedDocument(draft.getId(), store.getId());
+        order.verify(documentRepository).replacePendingSaleDraft(draft, replacement);
+        order.verify(documentRepository).flush();
+        order.verify(documentRepository).saveAndFlush(draft);
+        verifyNoInteractions(stockGateway, cashPaymentRecorder);
+    }
+
+    @Test
+    void staleDraftVersionIsRejectedBeforeRemovingAnyLines() {
+        var draft = draft(CommercialDocumentType.FACTURA_VENTA);
+        var oldLines = draft.getLineas();
+        when(documentRepository.findLockedDocument(draft.getId(), store.getId()))
+                .thenReturn(Optional.of(draft));
+
+        assertThatThrownBy(() -> service.updatePendingSaleDraft(draft.getId(), draft.getVersion() + 1,
+                command(CommercialDocumentType.FACTURA_VENTA), LocalDate.of(2026, 12, 31), authentication()))
+                .hasMessage("sales_document_draft_stale");
+
+        assertThat(draft.getLineas()).containsExactlyElementsOf(oldLines);
+        verify(documentRepository, never()).replacePendingSaleDraft(any(), any());
+        verify(documentRepository, never()).flush();
+        verify(documentRepository, never()).saveAndFlush(any());
+        verifyNoInteractions(stockGateway, cashPaymentRecorder);
+    }
+
+    @Test
     void currentDocumentPercentReachesControlDetectionAfterCashConfirmation() {
         var legacy = command(CommercialDocumentType.TICKET);
         var command = new DocumentCommand(legacy.almacenId(), legacy.tipo(), legacy.fecha(),
@@ -1948,6 +1998,75 @@ class DocumentServiceTest {
         verify(ticket).getAjustes();
         verify(documentRepository, never()).save(any());
         verifyNoInteractions(stockGateway, cashPaymentRecorder, documentSync);
+    }
+
+    @Test
+    void approvedReturnReplayLoadsDetailedSnapshotWithoutStockOrFiscalWrites() {
+        var requestId = UUID.randomUUID();
+        var originalId = UUID.randomUUID();
+        var sourceLineId = UUID.randomUUID();
+        var refund = returnReplayFixture(requestId, originalId, sourceLineId, store.getId());
+        var selections = List.of(new PaymentTerminalRefundLineSelection(
+                sourceLineId, BigDecimal.ONE, List.of("SN-1")));
+
+        assertThat(service.createApprovedReturn(requestId, originalId, BigDecimal.TEN,
+                selections, null, null, authentication())).isSameAs(refund);
+
+        verify(documentRepository).findByIdAndTiendaId(refund.getId(), store.getId());
+        verify(documentRepository).loadLineSerialNumbers(refund.getId());
+        verify(documentRepository).findByIdAndTiendaIdWithPayments(refund.getId(), store.getId());
+        verify(documentRepository, never()).findLockedRefundSource(any(), any());
+        verify(documentRepository, never()).save(any());
+        verifyNoInteractions(stockGateway, cashPaymentRecorder, documentSync, fiscalIntegration);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "STORE", "SOURCE", "AMOUNT", "LINE", "QUANTITY", "SERIAL"
+    })
+    void approvedReturnReplayRejectsChangedIdentityBeforeMutation(String mismatch) {
+        var requestId = UUID.randomUUID();
+        var originalId = UUID.randomUUID();
+        var sourceLineId = UUID.randomUUID();
+        var refund = returnReplayFixture(requestId, originalId, sourceLineId,
+                mismatch.equals("STORE") ? UUID.randomUUID() : store.getId());
+        if (mismatch.equals("SOURCE")) {
+            when(relationRepository.existsByDocumento_IdAndOrigen_IdAndTipo(
+                    refund.getId(), originalId, DocumentRelationType.RECTIFICA)).thenReturn(false);
+        }
+        var selections = List.of(new PaymentTerminalRefundLineSelection(
+                mismatch.equals("LINE") ? UUID.randomUUID() : sourceLineId,
+                mismatch.equals("QUANTITY") ? new BigDecimal("2") : BigDecimal.ONE,
+                mismatch.equals("SERIAL") ? List.of("OTHER") : List.of("SN-1")));
+
+        assertThatThrownBy(() -> service.findApprovedReturnReplay(requestId, originalId,
+                mismatch.equals("AMOUNT") ? new BigDecimal("11") : BigDecimal.TEN, selections))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("return_request_idempotency_conflict");
+
+        verify(documentRepository, never()).save(any());
+        verifyNoInteractions(stockGateway, cashPaymentRecorder, documentSync, fiscalIntegration);
+    }
+
+    private CommercialDocument returnReplayFixture(UUID requestId, UUID originalId,
+            UUID sourceLineId, UUID storeId) {
+        var refund = new CommercialDocument(storeId, UUID.randomUUID(),
+                CommercialDocumentType.TICKET, LocalDate.now(), user.getId(), BigDecimal.ZERO);
+        var line = new DocumentLine(refund, UUID.randomUUID(), 1, BigDecimal.ONE.negate(),
+                "P", "Producto", null, BigDecimal.TEN, BigDecimal.ZERO, true, "IVA", BigDecimal.ZERO);
+        line.identifyRefundOf(sourceLineId);
+        line.assignSerialNumbers(List.of("SN-1"));
+        refund.addLine(line);
+        refund.identifyReturnRequest(requestId);
+        refund.confirm("RETURN-REPLAY", user.getId(), NOW, false);
+        when(documentRepository.findByReturnRequestId(requestId)).thenReturn(Optional.of(refund));
+        lenient().when(relationRepository.existsByDocumento_IdAndOrigen_IdAndTipo(
+                refund.getId(), originalId, DocumentRelationType.RECTIFICA)).thenReturn(true);
+        lenient().when(documentRepository.findByIdAndTiendaId(refund.getId(), store.getId()))
+                .thenReturn(Optional.of(refund));
+        lenient().when(documentRepository.findByIdAndTiendaIdWithPayments(refund.getId(), store.getId()))
+                .thenReturn(Optional.of(refund));
+        return refund;
     }
 
     @Test

@@ -1545,7 +1545,8 @@ public class DocumentService {
             TicketReturnValuationService.Valuation valuation,
             Authentication authentication) {
         var canonicalRequestId = Objects.requireNonNull(requestId, "requestId");
-        var replay = documents.findByReturnRequestId(canonicalRequestId);
+        var replay = findApprovedReturnReplay(canonicalRequestId, originalDocumentId,
+                approvedAmount, selections);
         if (replay.isPresent()) return replay.orElseThrow();
         if (paymentTerminalRefundOperationId != null) {
             var terminalReplay = documents.findByPaymentTerminalRefundOperationId(paymentTerminalRefundOperationId);
@@ -1631,6 +1632,41 @@ public class DocumentService {
         }
         enqueueConfirmedDocument(saved, terminalId);
         return saved;
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<CommercialDocument> findApprovedReturnReplay(
+            UUID requestId, UUID originalDocumentId, BigDecimal amount,
+            List<PaymentTerminalRefundLineSelection> selections) {
+        var existing = documents.findByReturnRequestId(Objects.requireNonNull(requestId, "requestId"));
+        if (existing.isEmpty()) return Optional.empty();
+        var refund = existing.orElseThrow();
+        if (!organization.currentStore().getId().equals(refund.getTiendaId())
+                || !relations.existsByDocumento_IdAndOrigen_IdAndTipo(
+                        refund.getId(), originalDocumentId, DocumentRelationType.RECTIFICA)
+                || refund.getEstado() == DocumentStatus.BORRADOR
+                || refund.getEstado() == DocumentStatus.ANULADO
+                || refund.getTotal().compareTo(Money.euros(amount).negate()) != 0) {
+            throw new IllegalStateException("return_request_idempotency_conflict");
+        }
+        var detailed = findDetailed(refund.getId());
+        var requested = selections == null ? List.<PaymentTerminalRefundLineSelection>of() : selections;
+        if (requested.isEmpty()) {
+            requested = findDetailed(originalDocumentId).getLineas().stream()
+                    .map(line -> new PaymentTerminalRefundLineSelection(
+                            line.getId(), line.getCantidad().abs(), line.getSerialNumbers()))
+                    .toList();
+        }
+        var persisted = detailed.getLineas().stream()
+                .filter(line -> line.getOriginalDocumentLineId() != null)
+                .map(line -> new PaymentTerminalRefundLineSelection(
+                        line.getOriginalDocumentLineId(), line.getCantidad().abs(), line.getSerialNumbers()))
+                .toList();
+        if (!PaymentTerminalRefundLineSelection.canonical(requested)
+                .equals(PaymentTerminalRefundLineSelection.canonical(persisted))) {
+            throw new IllegalStateException("return_request_idempotency_conflict");
+        }
+        return Optional.of(detailed);
     }
 
     private boolean resolvesEntireOperation(
@@ -3006,7 +3042,7 @@ public class DocumentService {
         var retained = DocumentCustomerContact.retainedFor(draft, command);
         var quoted = quotePendingSale(retained == null ? command : command.withoutCustomerAddressId(), dueDate, authentication);
         if (retained != null) quoted.setCustomerContact(retained);
-        draft.replacePendingSaleDraft(quoted);
+        documents.replacePendingSaleDraft(draft, quoted);
     }
 
     private static String normalizedComment(String value) {

@@ -20,10 +20,57 @@ import org.springframework.stereotype.Repository;
 public class CustomerDocumentReportQueryRepository {
 
     private static final String OCCURRED_AT = "coalesce(document.confirmado_en, document.creado_en)";
+    static final String VERIFIED_HISTORY = """
+            (document.estado = 'HISTORICO'
+             and document.origen_externo ->> 'categoria' = 'VENTA'
+             and ((document.tipo = 'TICKET' and document.origen_externo ->> 'tabla' = 'ticket')
+               or (document.tipo in ('FACTURA_VENTA','RECTIFICATIVA_VENTA')
+                   and document.origen_externo ->> 'tabla' = 'factura'))
+             and exists (select 1 from tienda history_store
+                 where history_store.id = document.tienda_id
+                   and history_store.migracion_datos ->> 'estado' = 'COMPLETADA'
+                   and history_store.migracion_datos ->> 'id' = document.origen_externo ->> 'migracion_id'
+                   and history_store.empresa_id::text = document.origen_externo ->> 'empresa_id'))
+            """;
+    private static final String REPORT_NUMBER = "case when document.estado = 'HISTORICO' "
+            + "then document.origen_externo ->> 'numero' else document.numero end";
     private final NamedParameterJdbcTemplate jdbc;
 
     public CustomerDocumentReportQueryRepository(NamedParameterJdbcTemplate jdbc) {
         this.jdbc = jdbc;
+    }
+
+    public boolean migratedSalesAvailable(UUID storeId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                select exists(select 1 from tienda where id = :storeId
+                  and migracion_datos ->> 'estado' = 'COMPLETADA')
+                """, new MapSqlParameterSource("storeId", storeId), Boolean.class));
+    }
+
+    public LocalDate firstMigratedSalesDate(UUID storeId, Collection<CommercialDocumentType> types) {
+        return jdbc.queryForObject("select min(document.fecha) from documento document "
+                + "where document.tienda_id = :storeId and document.tipo in (:types) and " + VERIFIED_HISTORY,
+                new MapSqlParameterSource("storeId", storeId)
+                        .addValue("types", types.stream().map(Enum::name).toList()), LocalDate.class);
+    }
+
+    public List<HistoricalReportDocument> historicalDocuments(UUID storeId, List<UUID> ids) {
+        if (ids.isEmpty()) return List.of();
+        return jdbc.query("""
+                select document.id, document.tipo, document.fecha, document.base_total,
+                       document.impuesto_total, document.total, document.cliente_id,
+                       document.origen_externo ->> 'numero' as original_number,
+                       document.origen_externo ->> 'tercero_nombre' as original_customer_name,
+                       (document.origen_externo ->> 'incluir_en_agregados')::boolean as included_in_totals,
+                       coalesce(customer.client_id, '') as customer_code,
+                       (select count(*) from documento_linea line where line.documento_id = document.id) as line_count
+                from documento document
+                left join cliente customer on customer.id = document.cliente_id
+                  and customer.empresa_id = (select empresa_id from tienda where id = :storeId)
+                where document.tienda_id = :storeId and document.id in (:ids) and
+                """ + VERIFIED_HISTORY,
+                new MapSqlParameterSource("storeId", storeId).addValue("ids", ids),
+                HistoricalReportDocument::from);
     }
 
     public List<CustomerOption> customerOptions(UUID storeId, Collection<CommercialDocumentType> types,
@@ -33,16 +80,20 @@ public class CustomerDocumentReportQueryRepository {
                 .addValue("types", types.stream().map(Enum::name).toList())
                 .addValue("from", from).addValue("to", to);
         return jdbc.query("""
-                select distinct coalesce(nullif(customer.client_id, ''), customer.nombre_fiscal) as value,
-                       customer.nombre_fiscal as name
+                select distinct coalesce(nullif(customer.client_id, ''),
+                           nullif(document.origen_externo ->> 'tercero_nombre', ''), customer.nombre_fiscal, '') as value,
+                       case when document.estado = 'HISTORICO'
+                            then coalesce(document.origen_externo ->> 'tercero_nombre', '')
+                            else customer.nombre_fiscal end as name
                 from documento document
-                join cliente customer on customer.id = document.cliente_id
+                left join cliente customer on customer.id = document.cliente_id
                 where document.tienda_id = :storeId and document.tipo in (:types)
-                  and document.estado <> 'HISTORICO'
+                  and (customer.id is not null or nullif(document.origen_externo ->> 'tercero_nombre', '') is not null)
+                  and (document.estado <> 'HISTORICO' or %s)
                   and (cast(:from as date) is null or document.fecha >= :from)
                   and (cast(:to as date) is null or document.fecha <= :to)
                 order by value, name
-                """, parameters, (result, row) -> {
+                """.formatted(VERIFIED_HISTORY), parameters, (result, row) -> {
                     var code = result.getString("value");
                     var name = result.getString("name");
                     return new CustomerOption(code, code.equals(name) ? name : code + " \u00b7 " + name);
@@ -53,13 +104,25 @@ public class CustomerDocumentReportQueryRepository {
 
     public Page findPage(UUID storeId, UUID customerId, Collection<CommercialDocumentType> types,
             CustomerDocumentReportFilter filter, String encodedCursor, int limit) {
-        if (storeId == null || customerId == null || limit < 1 || limit > 500) {
+        return findPage(storeId, customerId, types, filter, encodedCursor, limit, false);
+    }
+
+    public Page findSalesPage(UUID storeId, UUID customerId, Collection<CommercialDocumentType> types,
+            CustomerDocumentReportFilter filter, String encodedCursor, int limit) {
+        return findPage(storeId, customerId, types, filter == null
+                ? new CustomerDocumentReportFilter(null, null, null, null, null, null) : filter,
+                encodedCursor, limit, true);
+    }
+
+    private Page findPage(UUID storeId, UUID customerId, Collection<CommercialDocumentType> types,
+            CustomerDocumentReportFilter filter, String encodedCursor, int limit, boolean includeHistory) {
+        if (storeId == null || (!includeHistory && customerId == null) || limit < 1 || limit > 500) {
             throw new IllegalArgumentException("Consulta de documentos de cliente no valida");
         }
         var sort = sort(filter.effectiveSortBy());
         var direction = filter.effectiveDirection();
         var comparator = direction.equals("asc") ? ">" : "<";
-        var context = context(storeId, customerId, types, filter);
+        var context = context(storeId, customerId, types, filter) + (includeHistory ? "h" : "");
         var cursor = decodeCursor(encodedCursor, context);
         if (types.isEmpty()) return new Page(List.of(), null, false);
         var parameters = new MapSqlParameterSource()
@@ -77,12 +140,14 @@ public class CustomerDocumentReportQueryRepository {
                   on actor.id = coalesce(document.confirmado_por, document.creado_por)
                  and (actor.tienda_id is null or actor.tienda_id = document.tienda_id)
                 where document.tienda_id = :storeId
-                  and document.estado <> 'HISTORICO'
-                  and document.cliente_id = :customerId
+                  and %s
+                  and (cast(:customerId as uuid) is null or document.cliente_id = :customerId)
                   and document.tipo in (:types)
-                """.formatted(sort.expression(), OCCURRED_AT));
+                """.formatted(sort.expression(), OCCURRED_AT, includeHistory
+                        ? "(document.estado <> 'HISTORICO' or " + VERIFIED_HISTORY + ")"
+                        : "document.estado <> 'HISTORICO'"));
         if (filter.search() != null) {
-            sql.append(" and lower(document.numero) like :search escape '!'\n");
+            sql.append(" and lower(").append(REPORT_NUMBER).append(") like :search escape '!'\n");
             var term = filter.search().toLowerCase(Locale.ROOT)
                     .replace("!", "!!").replace("%", "!%").replace("_", "!_");
             parameters.addValue("search", "%" + term + "%");
@@ -143,7 +208,7 @@ public class CustomerDocumentReportQueryRepository {
 
     private static Sort sort(String column) {
         var expression = switch (column) {
-            case "number" -> "lower(document.numero)";
+            case "number" -> "lower(" + REPORT_NUMBER + ")";
             case "date" -> "document.fecha";
             case "type" -> "document.tipo";
             case "status" -> "document.estado";

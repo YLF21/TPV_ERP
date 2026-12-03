@@ -38,10 +38,38 @@ class DocumentReportDateOptionsServiceTest {
     private final StockCountRepository counts = mock(StockCountRepository.class);
     private final VoucherRepository vouchers = mock(VoucherRepository.class);
     private final CurrentOrganization organization = mock(CurrentOrganization.class);
+    private final CustomerDocumentReportQueryRepository history = mock(CustomerDocumentReportQueryRepository.class);
+    private final WarehouseInputReportQueryRepository purchases = mock(WarehouseInputReportQueryRepository.class);
     private final UUID storeId = UUID.randomUUID();
     private final DocumentReportDateOptionsService service = new DocumentReportDateOptionsService(
             documents, inputs, outputs, transfers, adjustments, counts, vouchers, organization,
-            Clock.fixed(Instant.parse("2026-09-11T23:30:00Z"), ZoneOffset.UTC));
+            Clock.fixed(Instant.parse("2026-09-11T23:30:00Z"), ZoneOffset.UTC), history, purchases);
+
+    @Test
+    void includesOnlySelectedSupplierHistoryInPurchaseCalendar() {
+        when(inputs.findFirstReportDate(storeId, WarehouseInputDocumentType.ALBARAN_ENTRADA))
+                .thenReturn(LocalDate.of(2026, 1, 1));
+        when(purchases.firstMigratedDate(storeId, WarehouseInputDocumentType.ALBARAN_ENTRADA))
+                .thenReturn(LocalDate.of(2010, 1, 2));
+        assertThat(service.options("inputDeliveryNotes", auth("GESTION_CUENTAS")).earliestDate())
+                .isEqualTo(LocalDate.of(2010, 1, 2));
+        assertThat(service.options("inputInvoices", auth("GESTION_CUENTAS")).earliestDate())
+                .isEqualTo(LocalDate.of(2026, 9, 12));
+    }
+
+    @Test
+    void warehouseCalendarDoesNotReadSupplierHistory() {
+        service.options("inputWarehouse", auth("GESTION_ALMACEN"));
+        verifyNoInteractions(purchases);
+    }
+
+    @Test
+    void includesVerifiedHistoricalDatesInTheOrdinaryTicketCalendar() {
+        when(history.firstMigratedSalesDate(storeId, EnumSet.of(CommercialDocumentType.TICKET)))
+                .thenReturn(LocalDate.of(2010, 1, 2));
+        assertThat(service.options("tickets", auth("TICKETS_READ")).earliestDate())
+                .isEqualTo(LocalDate.of(2010, 1, 2));
+    }
 
     DocumentReportDateOptionsServiceTest() {
         var store = mock(Store.class);

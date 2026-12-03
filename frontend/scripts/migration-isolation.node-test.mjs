@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
 import { test } from "node:test";
 import isolation from "../build/desktop-isolation.cjs";
 import desktopBuild from "../build/desktop-build-config.cjs";
@@ -31,8 +32,48 @@ test("user packages reject migration entrypoints, engine and UI, not historical 
 
 test("technician package excludes workspace dependencies from Electron automatic collection", () => {
   assert.ok(migrationBuild.files.includes("!node_modules/**"));
+  assert.ok(migrationBuild.files.includes("shared/iso-country-codes.json"));
+  const countryCodes = JSON.parse(fs.readFileSync(path.join(root, "shared/iso-country-codes.json"), "utf8")).split(" ");
+  assert.ok(countryCodes.includes("ES") && countryCodes.includes("FR"));
+  assert.equal(countryCodes.length, new Set(countryCodes).size);
   assert.deepEqual(migrationBuild.extraMetadata.dependencies, {});
   assert.deepEqual(migrationBuild.extraResources.map(({ to }) => to).sort(), ["engine", "runtime"]);
+});
+
+test("technician staging carries the ISO catalog required by its desktop protocol", () => {
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "migration-country-staging-"));
+  const frontend = path.join(temporary, "frontend");
+  try {
+    const write = (relative, content) => {
+      const target = path.join(temporary, relative);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, content);
+    };
+    for (const relative of ["scripts/prepare-migration-app.mjs", "build/desktop-build-config.cjs", "build/desktop-isolation.cjs",
+      "desktop/migration-main.cjs", "desktop/migration-preload.cjs", "desktop/migration-protocol.cjs", "desktop/migration-profile.cjs",
+      "shared/iso-country-codes.json"]) write(`frontend/${relative}`, fs.readFileSync(path.join(root, relative)));
+    write("frontend/package.json", JSON.stringify({ version: "1.0.0", devDependencies: { electron: "1.0.0" } }));
+    write("frontend/package-lock.json", JSON.stringify({ packages: {
+      "": { version: "1.0.0", devDependencies: { electron: "1.0.0" } },
+      "node_modules/electron": { version: "1.0.0" }
+    } }));
+    write("frontend/node_modules/electron/package.json", JSON.stringify({ version: "1.0.0" }));
+    write("frontend/apps/app-migration/dist/index.html", "fixture");
+    write("tools/data-migrator/target/migracion-datos.jar", "fixture");
+    write("runtime/bin/java.exe", "fixture");
+    write("runtime/release", 'JAVA_VERSION="25"\n');
+    execFileSync(process.execPath, [path.join(frontend, "scripts/prepare-migration-app.mjs")], {
+      cwd: frontend, windowsHide: true, env: { ...process.env, TPV_MIGRATION_RUNTIME: path.join(temporary, "runtime") }
+    });
+    const staged = path.join(frontend, "desktop-staging/migration");
+    const appRequire = createRequire(path.join(staged, "desktop/migration-protocol.cjs"));
+    const stagedProtocol = appRequire("./migration-protocol.cjs");
+    assert.equal(stagedProtocol.validatePlanDocument({ format: "MIGRACION_DATOS_PLAN_V1",
+      plan: { version: 1, sourceSha256: "A".repeat(64), rules: [], conversions: { customerDefaultCountry: "ES" } },
+      resolution: null }).plan.conversions.customerDefaultCountry, "ES");
+  } finally {
+    fs.rmSync(temporary, { recursive: true, force: true });
+  }
 });
 
 test("both customer builder configurations exclude the technician tool even with stale staging", () => {

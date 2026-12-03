@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 class DesktopPartyImportSafetyTest {
     @TempDir Path temporary;
@@ -60,9 +61,63 @@ class DesktopPartyImportSafetyTest {
         }
     }
 
+    @Test void optionalCountryChangesOnlyEmptyCustomerPrimaryAndKeepsMergedSecondaryAndSupplier() throws Exception {
+        var mergedSecondary=party("1");mergedSecondary.put("Pais","Francia");
+        var mergedPrimary=party("2");
+        var existing=party("3");existing.put("CountryID","PT");
+        var omitted=party("4");omitted.put("CIF","");
+        var supplier=new LinkedHashMap<>(MasterDataTestFixtures.supplier("5"));
+        try(var session=open(Map.of("cliente",List.of(mergedSecondary,mergedPrimary,existing,omitted),
+                "proveedor",List.of(supplier)))) {
+            ObjectNode plan=(ObjectNode)plan(session,true);
+            plan.withObject("conversions").put("customerDefaultCountry","ES");
+            plan.set("sourceOnlyParties",json.readTree("{\"cliente\":[4]}"));
+            var reviews=DesktopPartyReviews.inspect(session,plan);
+            var safety=DesktopPartyImportSafety.inspect(session,plan,reviews,DesktopPartyOmissions.inspect(session,plan));
+            safety.requireSafe();
+            assertEquals(1,safety.customerDefaultCountryAssignments());
+            assertEquals("ES",safety.customerCountry("cliente:2"));
+            assertEquals("PT",safety.customerCountry("cliente:3"));
+            assertNull(safety.defaultCountry("proveedor:1"));
+            assertNull(safety.primary("cliente","4"));
+            var book=json.readTree(safety.addressesJson("cliente:2",UUID.randomUUID(),UUID.randomUUID()));
+            assertEquals("ES",book.get(0).path("address").path("country").asText());
+            assertEquals("FR",book.get(1).path("address").path("country").asText());
+            assertEquals(2,book.size());
+            assertEquals("PT",json.readTree(safety.addressesJson("cliente:3",UUID.randomUUID(),UUID.randomUUID()))
+                    .get(0).path("address").path("country").asText());
+            assertTrue(safety.addressesJson("proveedor:1",UUID.randomUUID(),UUID.randomUUID()).contains("\"country\":null"));
+        }
+    }
+
+    @Test void missingChoiceIsNoOpAndCountryMustBeValidIsoAlpha2() throws Exception {
+        try(var session=open(List.of(party("1")))) {
+            ObjectNode plan=(ObjectNode)plan(session,false);
+            String noChoiceHash=session.planSha256(plan);
+            var original=DesktopPartyImportSafety.inspect(session,plan,null,DesktopPartyOmissions.inspect(session,plan));
+            assertNull(original.customerCountry("cliente:1"));
+            assertEquals(0,original.customerDefaultCountryAssignments());
+            for(String value:List.of("", "ES")) {
+                plan.withObject("conversions").put("customerDefaultCountry",value);
+                session.planSha256(plan);
+            }
+            assertNotEquals(noChoiceHash,session.planSha256(plan));
+            for(String value:List.of("es","XX","ESP"," ES ")) {
+                plan.withObject("conversions").put("customerDefaultCountry",value);
+                var invalid=assertThrows(IllegalArgumentException.class,()->session.planSha256(plan));
+                assertEquals("PLAN_CUSTOMER_DEFAULT_COUNTRY_INVALID",invalid.getMessage());
+            }
+            plan.withObject("conversions").putNull("customerDefaultCountry");
+            session.planSha256(plan);
+        }
+    }
+
     private DesktopMigrationSession open(List<Map<String,String>> customers) throws Exception {
+        return open(Map.of("cliente",customers));
+    }
+    private DesktopMigrationSession open(Map<String,List<Map<String,String>>> tables) throws Exception {
         Path archive=temporary.resolve(UUID.randomUUID()+".BHB");
-        MasterDataTestFixtures.createArchive(archive,Map.of("cliente",customers));
+        MasterDataTestFixtures.createArchive(archive,tables);
         var session=new DesktopMigrationSession();session.open(archive);return session;
     }
     private JsonNode plan(DesktopMigrationSession session,boolean grouped) throws Exception {

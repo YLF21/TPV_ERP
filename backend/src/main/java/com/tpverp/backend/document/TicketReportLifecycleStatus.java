@@ -5,5 +5,6 @@ public enum TicketReportLifecycleStatus {
     INVOICED,
     PARTIALLY_RETURNED,
     RETURNED,
-    CANCELLED
+    CANCELLED,
+    HISTORICO
 }

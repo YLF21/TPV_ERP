@@ -144,11 +144,12 @@ public final class LegacyArchiveAnalyzer {
                 long malformed = 0;
                 long reconstructed = 0;
                 var observedColumnCounts = new java.util.TreeMap<Integer, Long>();
-                try (var reader = new LegacyFixedWidthRowReader(new InputStreamReader(
+                List<String> physical = schema.physicalColumns(table);
+                try (var reader = LegacyFixedWidthRowReader.forTable(new InputStreamReader(
                         new SevenZEntryInputStream(sevenZ), StandardCharsets.UTF_8.newDecoder()
                                 .onMalformedInput(CodingErrorAction.REPORT)
                                 .onUnmappableCharacter(CodingErrorAction.REPORT)),
-                        excludedFromMigration ? 0 : columns.size())) {
+                        table, physical, excludedFromMigration ? 0 : columns.size())) {
                     LegacyFixedWidthRowReader.Row parsedRow;
                     while ((parsedRow = reader.nextRow()) != null) {
                         List<String> row = parsedRow.values();

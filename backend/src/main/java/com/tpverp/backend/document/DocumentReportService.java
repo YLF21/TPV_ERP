@@ -168,17 +168,25 @@ public class DocumentReportService {
             String cursor,
             UUID customerId,
             CustomerDocumentReportFilter filter) {
+        var store = organization.currentStore();
+        var includeHistory = types.equals(SALES_INVOICES) && customerReports.migratedSalesAvailable(store.getId());
         var filtered = customerId != null && filter != null && filter.isRequested();
-        if (customerId == null && filter != null && filter.requiresCustomer()) {
+        if (!includeHistory && customerId == null && filter != null && filter.requiresCustomer()) {
             throw new IllegalArgumentException("El cliente es obligatorio para filtrar documentos");
         }
-        var store = organization.currentStore();
         var limit = normalizedLimit(requestedLimit);
-        var parsedCursor = filtered ? null : parseCursor(cursor);
+        var parsedCursor = filtered || includeHistory ? null : parseCursor(cursor);
         var pageRequest = PageRequest.of(0, limit + 1);
         CustomerDocumentReportQueryRepository.Page orderedPage = null;
         List<CommercialDocument> values;
-        if (customerId == null) {
+        if (includeHistory) {
+            if (customerId != null) customers.findByIdAndCompanyId(customerId, organization.currentCompany().getId())
+                    .orElseThrow(() -> new IllegalArgumentException("Cliente no encontrado"));
+            orderedPage = customerReports.findSalesPage(store.getId(), customerId, types, filter, cursor, limit);
+            values = orderedPage.ids().isEmpty() ? List.of()
+                    : documents.findReportDocumentsWithPaymentsByIds(store.getId(), types, orderedPage.ids());
+            if (!values.isEmpty()) documents.findReportDocumentsWithLinesByIds(store.getId(), types, orderedPage.ids());
+        } else if (customerId == null) {
             values = filter != null && (filter.dateFrom() != null || filter.dateTo() != null)
                     ? documents.findReportDocumentsInRange(
                             store.getId(), types, filter.dateFrom(), filter.dateTo(),
@@ -236,7 +244,7 @@ public class DocumentReportService {
         var refundTotalIndex = refundTotals(store.getId(), pageValues);
         var memberBalanceIndex = memberBalances.resolve(pageValues);
 
-        var items = pageValues.stream()
+        List<DocumentReportView> items = pageValues.stream()
                 .map(document -> DocumentReportView.from(
                         document,
                         customerIndex.get(document.getClienteId()),
@@ -246,6 +254,12 @@ public class DocumentReportService {
                         refundTotalIndex.getOrDefault(document.getId(), BigDecimal.ZERO),
                         memberBalanceIndex.amountFor(document)))
                 .toList();
+        if (includeHistory) {
+            var byId = items.stream().collect(Collectors.toMap(DocumentReportView::id, item -> item));
+            customerReports.historicalDocuments(store.getId(), orderedPage.ids())
+                    .forEach(document -> byId.put(document.id(), document.documentView()));
+            items = orderedPage.ids().stream().map(byId::get).filter(Objects::nonNull).toList();
+        }
         return new PagedResult<>(items, orderedPage != null ? orderedPage.nextCursor()
                 : hasMore ? cursorFor(pageValues.get(pageValues.size() - 1)) : null, hasMore);
     }

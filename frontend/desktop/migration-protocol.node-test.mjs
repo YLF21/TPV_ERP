@@ -32,6 +32,23 @@ it("open-price bootstrap is a strict per-backup plan decision", () => {
   }
 });
 
+it("accepts only optional ISO-2 customer country conversions across plan and command boundaries", () => {
+  const base = document();
+  for (const country of ["ES", "FR", "CN", "", null]) {
+    const plan = { ...base.plan, conversions: { customerDefaultCountry: country } };
+    assert.deepEqual(validatePlanDocument({ ...base, plan }).plan, plan);
+    assert.doesNotThrow(() => validateRendererCommand("SIMULATE", { plan }));
+    assert.doesNotThrow(() => validateTargetArguments({ companyId: "11111111-1111-1111-1111-111111111111",
+      storeId: "22222222-2222-2222-2222-222222222222", plan }));
+  }
+  for (const conversions of [false, [], "ES", { customerDefaultCountry: "es" }, { customerDefaultCountry: "UK" },
+    { customerDefaultCountry: "EU" }, { customerDefaultCountry: "ZZ" }, { customerDefaultCountry: 12 },
+    { customerDefaultCountry: "ES", supplierDefaultCountry: "ES" }]) {
+    assert.throws(() => validatePlanDocument({ ...base, plan: { ...base.plan, conversions } }), /MIGRATION_PLAN_INVALID/);
+  }
+  assert.deepEqual(validatePlanDocument({ ...base, plan: { ...base.plan, conversions: null } }).plan.conversions, null);
+});
+
 it("round-trips explicit typo exclusions without overlapping customer decisions or legacy omissions", () => {
   const d = { primary: "cliente:3", members: ["cliente:3"], legalName: "Fixture", documentType: "CIF", documentNumber: "B00000000" };
   const value = document();

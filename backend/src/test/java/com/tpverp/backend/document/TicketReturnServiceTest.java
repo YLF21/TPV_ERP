@@ -105,7 +105,7 @@ class TicketReturnServiceTest {
         var operator = mock(UserAccount.class);
         when(invoice.getTipo()).thenReturn(CommercialDocumentType.FACTURA_VENTA);
         when(originTicket.getId()).thenReturn(originTicketId);
-        when(documents.find(ticketId)).thenReturn(invoice);
+        when(documents.findDetailed(ticketId)).thenReturn(invoice);
         when(documents.returnPaymentSource(ticketId)).thenReturn(originTicket);
         when(operationSecurity.authorize(
                 eq(SaleOperationCode.RETURN_SALES_INVOICE), any(), any(), eq(authentication)))
@@ -164,7 +164,7 @@ class TicketReturnServiceTest {
                 List.of(new TicketReturnValuationService.TaxAdjustment(
                         true, "IVA", new BigDecimal("21.00"),
                         new BigDecimal("10.00"))));
-        when(documents.find(ticketId)).thenReturn(original);
+        when(documents.findDetailed(ticketId)).thenReturn(original);
         when(valuations.value(eq(original), any())).thenReturn(valuation);
         when(settlements.record(
                 eq(requestId),
@@ -213,6 +213,65 @@ class TicketReturnServiceTest {
         verify(settlements).record(eq(requestId), eq(ticketId), eq(new BigDecimal("12.10")), eq(List.of()), payouts.capture(), eq(authentication));
         assertThat(payouts.getValue()).extracting(RefundSettlementRecorder.TenderCommand::type)
                 .containsExactly(RefundTenderType.CASH, RefundTenderType.CARD);
+    }
+
+    @Test
+    void cashReturnValuesDetailedHistoricalLinesAndCanRetryFailedPreflight() {
+        var productId = UUID.randomUUID();
+        var original = new CommercialDocument(UUID.randomUUID(), UUID.randomUUID(),
+                CommercialDocumentType.TICKET, java.time.LocalDate.of(2026, 12, 3),
+                UUID.randomUUID(), BigDecimal.ZERO);
+        var line = new DocumentLine(original, productId, 1, BigDecimal.ONE,
+                "P", "Producto", null, new BigDecimal("12.10"), BigDecimal.ZERO,
+                true, "IVA", new BigDecimal("21"));
+        original.addLine(line);
+        var history = mock(CommercialDocumentRepository.class);
+        when(history.confirmedRefundedQuantity(line.getId())).thenReturn(BigDecimal.ZERO);
+        when(history.confirmedReturnAmount(original.getId())).thenReturn(BigDecimal.ZERO);
+        var products = mock(com.tpverp.backend.catalog.ProductRepository.class);
+        var product = mock(com.tpverp.backend.catalog.Product.class);
+        when(product.getId()).thenReturn(productId);
+        when(product.getDiscountType()).thenReturn(com.tpverp.backend.catalog.DiscountType.NORMAL);
+        when(products.findAllByStoreIdAndIdIn(any(), any())).thenReturn(List.of(product));
+        service.setTicketReturnValuationService(new TicketReturnValuationService(
+                history, products,
+                mock(com.tpverp.backend.party.MemberDocumentLoyaltyLineRepository.class),
+                mock(com.tpverp.backend.party.MemberDocumentLoyaltySettlementRepository.class),
+                mock(com.tpverp.backend.promotion.PromotionRepository.class),
+                mock(com.tpverp.backend.promotion.PromotionTargetRepository.class),
+                mock(com.tpverp.backend.promotion.PromotionalCouponRepository.class),
+                new com.tpverp.backend.promotion.PromotionEngine()));
+        when(documents.findDetailed(ticketId)).thenReturn(original);
+        org.mockito.Mockito.doThrow(new IllegalStateException("No hay una sesion de caja abierta"))
+                .doNothing().when(cash).requireOpenSession(terminalId);
+        var selected = List.of(new com.tpverp.backend.terminal.PaymentTerminalRefundLineSelection(
+                line.getId(), BigDecimal.ONE));
+        when(settlements.record(eq(requestId), eq(ticketId), any(), eq(selected), any(),
+                any(TicketReturnValuationService.Valuation.class), eq(authentication)))
+                .thenReturn(refundDocument);
+
+        assertThatThrownBy(() -> service.create(ticketId, requestId, new BigDecimal("12.10"),
+                BigDecimal.ZERO, List.of(), selected, authentication))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("No hay una sesion de caja abierta");
+        org.mockito.Mockito.verifyNoInteractions(settlements, terminalPayments);
+
+        var result = service.create(ticketId, requestId, new BigDecimal("12.10"),
+                BigDecimal.ZERO, List.of(), selected, authentication);
+
+        assertThat(result.document()).isSameAs(refundDocument);
+        verify(documents, org.mockito.Mockito.times(2)).findDetailed(ticketId);
+        verify(documents, never()).find(any());
+        var valuation = ArgumentCaptor.forClass(TicketReturnValuationService.Valuation.class);
+        var payouts = payoutCaptor();
+        verify(settlements).record(eq(requestId), eq(ticketId), eq(new BigDecimal("12.10")),
+                eq(selected), payouts.capture(), valuation.capture(), eq(authentication));
+        assertThat(valuation.getValue().refundableAmount()).isEqualByComparingTo("12.10");
+        assertThat(payouts.getValue()).singleElement().satisfies(payout -> {
+            assertThat(payout.type()).isEqualTo(RefundTenderType.CASH);
+            assertThat(payout.amount()).isEqualByComparingTo("12.10");
+        });
+        org.mockito.Mockito.verifyNoInteractions(terminalPayments);
     }
 
     @Test
@@ -315,6 +374,85 @@ class TicketReturnServiceTest {
         verify(audit, never()).record(any(), any(), any());
         verify(terminalPayments, never()).refundPaymentOnly(any(), any(), any(), any());
         verify(settlements, never()).record(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void completedCashReturnReplayReauthorizesWithoutRevaluingOrPayingAgain() {
+        var valuations = mock(TicketReturnValuationService.class);
+        service.setTicketReturnValuationService(valuations);
+        var selected = List.of(new com.tpverp.backend.terminal.PaymentTerminalRefundLineSelection(
+                UUID.randomUUID(), BigDecimal.ONE));
+        when(documents.findApprovedReturnReplay(requestId, ticketId, new BigDecimal("12.10"), selected))
+                .thenReturn(Optional.of(refundDocument));
+        var tender = new RefundTender(refundDocument, RefundTenderType.CASH,
+                new BigDecimal("12.10"), null, null, null, java.time.Instant.now());
+        when(tenders.findByRefundDocumentIdOrderByCreatedAtAsc(refundDocument.getId()))
+                .thenReturn(List.of(tender));
+
+        var first = service.create(ticketId, requestId, new BigDecimal("12.10"), BigDecimal.ZERO,
+                List.of(), selected, authentication);
+        var second = service.create(ticketId, requestId, new BigDecimal("12.10"), BigDecimal.ZERO,
+                List.of(), selected, authentication);
+
+        assertThat(second).isEqualTo(first);
+        assertThat(second.document()).isSameAs(refundDocument);
+        verify(operationSecurity, org.mockito.Mockito.times(2)).authorize(
+                SaleOperationCode.RETURN_TICKET, null, null, authentication);
+        org.mockito.Mockito.verifyNoInteractions(valuations, cash, settlements, terminalPayments, vouchers);
+    }
+
+    @Test
+    void completedReplayStillRejectsDeniedAuthorizationAndChangedCashVoucherSplit() {
+        when(documents.findApprovedReturnReplay(eq(requestId), eq(ticketId), any(), any()))
+                .thenReturn(Optional.of(refundDocument));
+        when(tenders.findByRefundDocumentIdOrderByCreatedAtAsc(refundDocument.getId()))
+                .thenReturn(List.of(new RefundTender(refundDocument, RefundTenderType.CASH,
+                        BigDecimal.TEN, null, null, null, java.time.Instant.now())));
+
+        assertThatThrownBy(() -> service.create(ticketId, requestId, BigDecimal.ZERO, BigDecimal.TEN,
+                List.of(), List.of(), authentication))
+                .hasMessage("return_request_idempotency_conflict");
+        when(operationSecurity.authorize(SaleOperationCode.RETURN_TICKET, null, null, authentication))
+                .thenThrow(new AccessDeniedException("denied"));
+        assertThatThrownBy(() -> service.create(ticketId, requestId, BigDecimal.TEN, BigDecimal.ZERO,
+                List.of(), List.of(), authentication)).isInstanceOf(AccessDeniedException.class);
+
+        org.mockito.Mockito.verifyNoInteractions(cash, settlements, terminalPayments, vouchers, audit);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"MATCH", "PAYMENT", "OPERATION", "AMOUNT", "KEY"})
+    void completedCardReplayChecksPersistedPaymentOperationAmountAndKey(String variant) {
+        var paymentId = UUID.randomUUID();
+        var operationId = UUID.randomUUID();
+        var refundId = refundDocument.getId();
+        when(documents.findApprovedReturnReplay(eq(requestId), eq(ticketId), any(), any()))
+                .thenReturn(Optional.of(refundDocument));
+        when(tenders.findByRefundDocumentIdOrderByCreatedAtAsc(refundDocument.getId()))
+                .thenReturn(List.of(new RefundTender(refundDocument, RefundTenderType.CARD,
+                        BigDecimal.TEN, paymentId, operationId, "REF", java.time.Instant.now())));
+        var operation = mock(PaymentTerminalOperation.class);
+        lenient().when(terminalPayments.get(operationId)).thenReturn(operation);
+        lenient().when(operation.getDocumentId()).thenReturn(refundId);
+        lenient().when(operation.getIdempotencyKey()).thenReturn("original-key");
+        var card = new TicketReturnService.CardPayout(
+                variant.equals("PAYMENT") ? UUID.randomUUID() : paymentId,
+                variant.equals("OPERATION") ? UUID.randomUUID() : operationId,
+                variant.equals("KEY") ? "changed-key" : "original-key",
+                variant.equals("AMOUNT") ? new BigDecimal("11") : BigDecimal.TEN);
+
+        if (variant.equals("MATCH")) {
+            assertThat(service.create(ticketId, requestId, BigDecimal.ZERO, BigDecimal.ZERO,
+                    List.of(card), List.of(), authentication).document()).isSameAs(refundDocument);
+        } else {
+            assertThatThrownBy(() -> service.create(ticketId, requestId, BigDecimal.ZERO, BigDecimal.ZERO,
+                    List.of(card), List.of(), authentication))
+                    .hasMessage("return_request_idempotency_conflict");
+        }
+
+        verify(terminalPayments, never()).refundPaymentOnly(any(), any(), any(), any());
+        verify(terminalPayments, never()).query(any());
+        org.mockito.Mockito.verifyNoInteractions(cash, settlements, vouchers);
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})

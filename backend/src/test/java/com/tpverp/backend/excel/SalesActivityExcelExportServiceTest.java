@@ -34,6 +34,33 @@ class SalesActivityExcelExportServiceTest {
     private static final LocalDate REPORT_DATE = LocalDate.of(2026, 8, 16);
 
     @Test
+    void historicalInvoiceKeepsOriginalAmountButDoesNotDoubleCountFooter() throws Exception {
+        var reports = mock(SalesActivityReportService.class);
+        var organization = mock(CurrentOrganization.class);
+        var company = new Company("B00000000", "EMPRESA PRUEBA", address());
+        var store = new Store(company, "001", "Tienda", address(), UUID.randomUUID().toString(),
+                "Atlantic/Canary", "EUR", "es-ES");
+        when(organization.currentStore()).thenReturn(store);
+        when(organization.currentCompany()).thenReturn(company);
+        when(reports.allDocuments(REPORT_DATE, REPORT_DATE)).thenReturn(List.of(
+                row("native", "T-NATIVE", "", "10.00"),
+                new SalesActivityDocumentRowView(UUID.randomUUID(), REPORT_DATE, null,
+                        "", "ORIGINAL-20", null, "", List.of(),
+                        SalesActivityDocumentRowView.SalesActivityKind.SALE, DocumentStatus.HISTORICO,
+                        new BigDecimal("20.00"), false)));
+        var service = new SalesActivityExcelExportService(reports, organization, mock(AuditService.class));
+        try (var workbook = new XSSFWorkbook(new ByteArrayInputStream(service.documents(REPORT_DATE, REPORT_DATE)))) {
+            var sheet = workbook.getSheetAt(0);
+            assertThat(sheet.getRow(9).getCell(3).getStringCellValue()).isEqualTo("ORIGINAL-20");
+            assertThat(sheet.getRow(9).getCell(1).getStringCellValue()).isEmpty();
+            assertThat(sheet.getRow(9).getCell(5).getStringCellValue()).isEmpty();
+            assertThat(sheet.getRow(9).getCell(6).getStringCellValue()).isEqualTo("HISTORICO - NO COMPUTABLE");
+            assertThat(sheet.getRow(9).getCell(7).getNumericCellValue()).isEqualTo(20);
+            assertThat(findRow(sheet, "TOTALES").getCell(7).getNumericCellValue()).isEqualTo(10);
+        }
+    }
+
+    @Test
     void exportsDailySummaryAndDocumentFooterAsRealExcelWorkbooks() throws Exception {
         var reports = mock(SalesActivityReportService.class);
         var organization = mock(CurrentOrganization.class);

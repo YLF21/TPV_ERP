@@ -45,6 +45,13 @@ public class MigrationHistoryService {
     }
 
     @Transactional(readOnly = true)
+    public MigrationHistoryDocumentDetail reportDocument(UUID documentId) {
+        UUID storeId = organization.currentStore().getId();
+        var document = repository.findDocument(storeId, documentId);
+        return new MigrationHistoryDocumentDetail(document, repository.findLines(storeId, documentId));
+    }
+
+    @Transactional(readOnly = true)
     public MigrationHistoryTotals totals(MigrationHistoryFilter filter) {
         return repository.totals(organization.currentStore().getId(), filter);
     }
