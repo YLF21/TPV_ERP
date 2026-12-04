@@ -4007,14 +4007,6 @@ export function SalesReportScreen({
             </button>
             {moreActionsOpen && (
               <div className="report-more-menu" role="menu">
-              {migratedExportCategory && <button type="button" role="menuitem" disabled={!session.accessToken}
-                onClick={() => {
-                  migratedExportReturnFocus.current = moreActionsRef.current?.querySelector("button") ?? null;
-                  setMoreActionsOpen(false);
-                  setMigratedExportOpen(true);
-                }}>
-                {t("migratedReportExport.action")}
-              </button>}
               {(selectedReport === "salesReport.tickets" || isCommercialDocumentReport) && (
                 <>
                   <button type="button" role="menuitem"
@@ -4118,6 +4110,14 @@ export function SalesReportScreen({
                   {t(selectedIsRectificationDraft ? "rectification.continue" : "rectification.open")}
                 </button>
               )}
+              {migratedExportCategory && <button type="button" role="menuitem" disabled={!session.accessToken}
+                onClick={() => {
+                  migratedExportReturnFocus.current = moreActionsRef.current?.querySelector("button") ?? null;
+                  setMoreActionsOpen(false);
+                  setMigratedExportOpen(true);
+                }}>
+                {t("migratedReportExport.action")}
+              </button>}
               </div>
             )}
           </div>
