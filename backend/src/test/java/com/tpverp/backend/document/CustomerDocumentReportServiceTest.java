@@ -153,7 +153,9 @@ class CustomerDocumentReportServiceTest {
         assertThatThrownBy(() -> query(kind, 50, null, null, filter))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("El cliente es obligatorio para filtrar documentos");
-        verifyNoInteractions(customers, documents, orderedReports);
+        verifyNoInteractions(customers, documents);
+        verify(orderedReports, never()).findPage(any(), any(), anyCollection(), any(), any(), org.mockito.ArgumentMatchers.anyInt());
+        verify(orderedReports, never()).findSalesPage(any(), any(), anyCollection(), any(), any(), org.mockito.ArgumentMatchers.anyInt());
     }
 
     @ParameterizedTest
@@ -175,7 +177,33 @@ class CustomerDocumentReportServiceTest {
         verify(documents).findReportDocumentsInRange(STORE_ID, kind.types(), from, DATE,
                 DATE, OCCURRED_AT, first.getId().toString(), pageable);
         verify(documents, never()).findReportDocuments(any(), anyCollection(), any());
-        verifyNoInteractions(orderedReports);
+        verify(orderedReports, never()).findPage(any(), any(), anyCollection(), any(), any(), org.mockito.ArgumentMatchers.anyInt());
+        verify(orderedReports, never()).findSalesPage(any(), any(), anyCollection(), any(), any(), org.mockito.ArgumentMatchers.anyInt());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ReportKind.class, names = {"TICKETS", "INVOICES"})
+    void interleavesOriginalHistoryAndOperationalRowsInTheBoundedSqlOrder(ReportKind kind) {
+        when(orderedReports.migratedSalesAvailable(STORE_ID)).thenReturn(true);
+        var operational = document(kind.types().iterator().next());
+        var historicalId = UUID.randomUUID();
+        var ids = List.of(historicalId, operational.getId());
+        var filter = new CustomerDocumentReportFilter(null, null, DATE.minusYears(20), DATE, "number", "asc");
+        when(orderedReports.findSalesPage(STORE_ID, null, kind.types(), filter, null, 2))
+                .thenReturn(new CustomerDocumentReportQueryRepository.Page(ids, "next-mixed", true));
+        when(documents.findReportDocumentsWithPaymentsByIds(STORE_ID, kind.types(), ids))
+                .thenReturn(List.of(operational));
+        when(orderedReports.historicalDocuments(STORE_ID, ids)).thenReturn(List.of(
+                new HistoricalReportDocument(historicalId, kind.types().iterator().next(), "OLD-1",
+                        DATE.minusYears(10), BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.TEN,
+                        BigDecimal.ZERO, null, "", "Old customer", null, 1, true)));
+        var result = query(kind, 2, null, null, filter);
+        assertThat(result.items()).extracting(item -> item instanceof TicketReportView ticket
+                ? ticket.id() : ((DocumentReportView) item).id()).containsExactlyElementsOf(ids);
+        assertThat(result.hasMore()).isTrue();
+        assertThat(result.nextCursor()).isEqualTo("next-mixed");
+        verify(documents, never()).findReportDocuments(any(), anyCollection(), any());
+        verify(documents, never()).loadCustomerReportDocumentsByIds(any(), any(), anyCollection(), any());
     }
 
     private void allowCustomer() {

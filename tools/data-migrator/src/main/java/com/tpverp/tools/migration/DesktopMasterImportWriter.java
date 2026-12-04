@@ -34,7 +34,11 @@ public final class DesktopMasterImportWriter {
     private boolean catalogDirect;
     private final Map<String, UUID> taxes = new HashMap<>();
     private final Map<String, UUID> warehouses = new HashMap<>();
+    private String adoptNativeGeneralSourceId;
+    private UUID nativeGeneralWarehouse;
     private final Map<String, Category> categories = new HashMap<>();
+    private String adoptNativeGeneralCategorySourceId;
+    private UUID nativeGeneralCategory;
     private final Map<String, UUID> customers = new HashMap<>();
     private final Map<String, UUID> suppliers = new HashMap<>();
     private final Map<String, UUID> products = new HashMap<>();
@@ -91,7 +95,9 @@ public final class DesktopMasterImportWriter {
             MigrationRunLedger.voucherPolicy(connection, migration, company, store,
                     DesktopVoucherProjection.policy());
             rows(session, "ivatipo", plan, this::tax);
+            prepareWarehouseAdoption(session, plan);
             rows(session, "almacen", plan, this::warehouse);
+            prepareCategoryAdoption(session, plan);
             List<DesktopMigrationTransform.Preview> children = new ArrayList<>();
             rows(session, "articuloclase", plan, row -> {
                 if (isZero(text(row.result(), "PadreID"))) category(row, null); else children.add(row);
@@ -157,26 +163,108 @@ public final class DesktopMasterImportWriter {
         mapping("IMPUESTOS", "IMPUESTO", "ivatipo", sourceId, target, row.source());
     }
 
+    private void prepareWarehouseAdoption(DesktopMigrationSession session, JsonNode plan) {
+        List<String> generalSources = new ArrayList<>();
+        rows(session, "almacen", plan, row -> {
+            if ("GENERAL".equalsIgnoreCase(name(row.result()).strip())) generalSources.add(required(row.result(), "AlmacenID"));
+        });
+        if (generalSources.size() != 1) return;
+        String sourceId = generalSources.get(0);
+        // A blocked source warehouse cannot become the active ERP default.
+        rows(session, "almacen", plan, row -> {
+            if (sourceId.equals(required(row.result(), "AlmacenID")) && !flag(row.result(), "Bloqueado")) {
+                UUID nativeId = uuidQuery("""
+                        select a.id from almacen a where a.tienda_id=? and a.predeterminado and a.activo
+                          and upper(trim(a.nombre))='GENERAL'
+                          and not exists (select 1 from existencia e where e.almacen_id=a.id)
+                          and not exists (select 1 from movimiento_stock m where m.almacen_id=a.id)
+                          and not exists (select 1 from stock_minimo_almacen s where s.almacen_id=a.id)
+                        for update of a
+                        """, store);
+                if (nativeId != null) { adoptNativeGeneralSourceId = sourceId; nativeGeneralWarehouse = nativeId; }
+            }
+        });
+    }
+
     private void warehouse(DesktopMigrationTransform.Preview row) {
         Map<String, String> value = row.result(); String sourceId = required(value, "AlmacenID");
-        UUID target = id(migration, "ALMACEN", sourceId);
-        update("insert into almacen(id,tienda_id,nombre,activo) values (?,?,?,?)", target, store, name(value), !flag(value, "Bloqueado"));
-        require(warehouses.putIfAbsent(sourceId, target) == null, "SOURCE_WAREHOUSE_DUPLICATE");
+        require(!warehouses.containsKey(sourceId), "SOURCE_WAREHOUSE_DUPLICATE");
+        UUID target;
+        if (sourceId.equals(adoptNativeGeneralSourceId)) target = nativeGeneralWarehouse;
+        else {
+            target = id(migration, "ALMACEN", sourceId);
+            String sourceName = name(value);
+            String targetName = WarehouseImportNames.choose(sourceName, sourceId, target, this::warehouseNameExists);
+            String provenance = sourceName.equals(targetName) ? null
+                    : "Migración de datos · almacén origen " + sourceId + " · nombre original: " + sourceName;
+            update("insert into almacen(id,tienda_id,nombre,activo,notas) values (?,?,?,?,?)",
+                    target, store, targetName, !flag(value, "Bloqueado"), provenance);
+        }
+        warehouses.put(sourceId, target);
         mapping("ALMACENES", "ALMACEN", "almacen", sourceId, target, row.source());
+    }
+
+    private boolean warehouseNameExists(String candidate) {
+        return uuidQuery("select id from almacen where tienda_id=? and upper(trim(nombre))=upper(trim(?))",
+                store, candidate) != null;
+    }
+
+    private void prepareCategoryAdoption(DesktopMigrationSession session, JsonNode plan) {
+        List<String> generalRoots = new ArrayList<>();
+        rows(session, "articuloclase", plan, row -> {
+            var value = row.result();
+            if (isZero(text(value, "PadreID")) && "GENERAL".equalsIgnoreCase(name(value).strip()))
+                generalRoots.add(required(value, "ClaseID"));
+        });
+        if (generalRoots.size() != 1) return;
+        String sourceId = generalRoots.get(0);
+        // The protected ERP GENERAL explicitly forbids subfamilies. A source root
+        // with children is distinct and must keep its own normal family.
+        List<String> children = new ArrayList<>();
+        rows(session, "articuloclase", plan, row -> {
+            if (sourceId.equals(text(row.result(), "PadreID"))) children.add(required(row.result(), "ClaseID"));
+        });
+        if (!children.isEmpty()) return;
+        rows(session, "articuloclase", plan, row -> {
+            var value = row.result();
+            if (!sourceId.equals(required(value, "ClaseID")) || flag(value, "Bloqueado")) return;
+            UUID nativeId = uuidQuery("""
+                    select f.id from familia f where f.tienda_id=? and f.predeterminada
+                      and f.family_id='GENERAL' and f.family_code='000' and f.nombre='GENERAL'
+                      and f.version=0
+                      and not exists (select 1 from subfamilia s where s.familia_id=f.id)
+                      and not exists (select 1 from producto p where p.familia_id=f.id
+                        and not exists (select 1 from producto_identificador i where i.producto_id=p.id
+                          and i.tienda_id=f.tienda_id and i.tipo='CODIGO' and i.valor='0'))
+                    for update of f
+                    """, store);
+            if (nativeId != null) { adoptNativeGeneralCategorySourceId = sourceId; nativeGeneralCategory = nativeId; }
+        });
     }
 
     private void category(DesktopMigrationTransform.Preview row, Category parent) {
         var value = row.result(); String sourceId = required(value, "ClaseID");
-        UUID target = id(migration, parent == null ? "FAMILIA" : "SUBFAMILIA", sourceId);
+        require(!categories.containsKey(sourceId), "SOURCE_CATEGORY_DUPLICATE");
+        UUID target = parent == null && sourceId.equals(adoptNativeGeneralCategorySourceId)
+                ? nativeGeneralCategory : id(migration, parent == null ? "FAMILIA" : "SUBFAMILIA", sourceId);
         // Legacy aliases have unique indexes and GENERAL/SUBFAMILIA defaults. The
         // immutable numeric display codes remain allocated by the catalog triggers.
         String alias = target.toString().replace("-", "");
-        if (parent == null) update("insert into familia(id,tienda_id,family_id,nombre) values (?,?,?,?)", target, store, alias, name(value));
-        else update("insert into subfamilia(id,familia_id,subfamily_id,nombre) values (?,?,?,?)", target, parent.family, alias, name(value));
+        if (parent == null && !sourceId.equals(adoptNativeGeneralCategorySourceId)) {
+            String display = CategoryImportNames.choose(name(value), sourceId, target,
+                    candidate -> uuidQuery("select id from familia where tienda_id=? and upper(trim(nombre))=upper(trim(?))",
+                            store, candidate) != null);
+            update("insert into familia(id,tienda_id,family_id,nombre) values (?,?,?,?)", target, store, alias, display);
+        } else if (parent != null) {
+            String display = CategoryImportNames.choose(name(value), sourceId, target,
+                    candidate -> uuidQuery("select id from subfamilia where familia_id=? and upper(trim(nombre))=upper(trim(?))",
+                            parent.family, candidate) != null);
+            update("insert into subfamilia(id,familia_id,subfamily_id,nombre) values (?,?,?,?)", target, parent.family, alias, display);
+        }
         String tax = first(value, "targetTaxId", "IVAID");
         Category result = new Category(parent == null ? target : parent.family, parent == null ? null : target,
                 tax == null && parent != null ? parent.taxSourceId : tax, value);
-        require(categories.putIfAbsent(sourceId, result) == null, "SOURCE_CATEGORY_DUPLICATE");
+        categories.put(sourceId, result);
         mapping(parent == null ? "FAMILIAS" : "SUBFAMILIAS", parent == null ? "FAMILIA" : "SUBFAMILIA",
                 "articuloclase", sourceId, target, row.source());
     }
@@ -230,7 +318,7 @@ public final class DesktopMasterImportWriter {
         type = normal(type); document = normal(document);
         require(Set.of("NIF", "CIF", "NIE", "PASAPORTE", "OTRO").contains(type) || (customer && "DNI".equals(type)), "FISCAL_DOCUMENT_TYPE_INVALID");
         require(document != null && !document.isBlank(), "FISCAL_DOCUMENT_NUMBER_REQUIRED");
-        String country = partySafety.defaultCountry(row.sourceRowId());
+        String country = customer ? partySafety.customerCountry(row.sourceRowId()) : partySafety.defaultCountry(row.sourceRowId());
         String notes = partySafety.defaultNotes(row.sourceRowId());
         if (customer) {
             String code = "C-" + storeCode + "-" + String.format(Locale.ROOT, "%06d", nextCounter(store, "CLIENT"));

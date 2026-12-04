@@ -161,7 +161,20 @@ public class TicketReturnService {
             total = total.add(value);
         }
         total = Money.euros(total);
-        var sourceDocument = documents.find(ticketId);
+        // Valuation runs in a separate read transaction and cannot initialize a
+        // detached source. Load its historical lines before leaving the reader.
+        var sourceDocument = documents.findDetailed(ticketId);
+        // A completed return has already consumed the refundable quantities. Its
+        // persisted identity must be checked before running a new valuation.
+        var replay = documents.findApprovedReturnReplay(requestId, ticketId, total, selectedLines);
+        if (replay.isPresent()) {
+            var refund = replay.orElseThrow();
+            var recordedPayouts = tenders.findByRefundDocumentIdOrderByCreatedAtAsc(refund.getId());
+            requireMatchingReplayPayouts(refund, cashValue, voucherValue, cards, recordedPayouts);
+            authorizeReturn(sourceDocument, ticketId, requestId,
+                    authorizerUsername, authorizerPassword, authentication);
+            return result(refund, voucherValue, recordedPayouts);
+        }
         var paymentSource = documents.returnPaymentSource(ticketId);
         if (paymentSource == null) {
             paymentSource = sourceDocument;
@@ -207,19 +220,8 @@ public class TicketReturnService {
             return new PreparedCardPayout(card, original.getId());
         }).toList();
 
-        var operation = sourceDocument != null
-                && sourceDocument.getTipo() == CommercialDocumentType.FACTURA_VENTA
-                ? SaleOperationCode.RETURN_SALES_INVOICE
-                : SaleOperationCode.RETURN_TICKET;
-        var authorization = operationSecurity.authorize(
-                operation,
-                authorizerUsername,
-                authorizerPassword,
-                authentication);
-        audit.record(
-                "TICKET_RETURN_AUTHORIZED",
-                AuditResult.EXITO,
-                authorizationDetails(ticketId, requestId, operation, authorization));
+        authorizeReturn(sourceDocument, ticketId, requestId,
+                authorizerUsername, authorizerPassword, authentication);
 
         var recorded = new ArrayList<RefundSettlementRecorder.TenderCommand>();
         if (cashValue.signum() > 0) {
@@ -269,13 +271,55 @@ public class TicketReturnService {
                         payouts,
                         valuation,
                         authentication);
+        return result(refundDocument, voucherValue,
+                tenders.findByRefundDocumentIdOrderByCreatedAtAsc(refundDocument.getId()));
+    }
+
+    private ReturnResult result(CommercialDocument refundDocument, BigDecimal voucherValue,
+            List<RefundTender> recordedPayouts) {
         var issuedVoucher = voucherValue.signum() > 0
                 ? Optional.of(vouchers.issueOrFindFromNegativeTicket(refundDocument, voucherValue))
                 : Optional.<Voucher>empty();
-        return new ReturnResult(
-                refundDocument,
-                tenders.findByRefundDocumentIdOrderByCreatedAtAsc(refundDocument.getId()),
-                issuedVoucher);
+        return new ReturnResult(refundDocument, recordedPayouts, issuedVoucher);
+    }
+
+    private void authorizeReturn(CommercialDocument sourceDocument, UUID ticketId, UUID requestId,
+            String username, String password, Authentication authentication) {
+        var operation = sourceDocument != null
+                && sourceDocument.getTipo() == CommercialDocumentType.FACTURA_VENTA
+                ? SaleOperationCode.RETURN_SALES_INVOICE : SaleOperationCode.RETURN_TICKET;
+        var authorization = operationSecurity.authorize(operation, username, password, authentication);
+        audit.record("TICKET_RETURN_AUTHORIZED", AuditResult.EXITO,
+                authorizationDetails(ticketId, requestId, operation, authorization));
+    }
+
+    private void requireMatchingReplayPayouts(CommercialDocument refund, BigDecimal cashValue,
+            BigDecimal voucherValue, List<CardPayout> cards, List<RefundTender> recorded) {
+        var recordedCash = recorded.stream().filter(value -> value.getType() == RefundTenderType.CASH)
+                .map(RefundTender::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+        var recordedVoucher = recorded.stream().filter(value -> value.getType() == RefundTenderType.VOUCHER)
+                .map(RefundTender::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+        var recordedCards = recorded.stream().filter(value -> value.getType() == RefundTenderType.CARD).toList();
+        if (cashValue.compareTo(recordedCash) != 0 || voucherValue.compareTo(recordedVoucher) != 0
+                || cards.size() != recordedCards.size()
+                || recorded.stream().anyMatch(value -> value.getType() != RefundTenderType.CASH
+                        && value.getType() != RefundTenderType.VOUCHER
+                        && value.getType() != RefundTenderType.CARD)) {
+            throw new IllegalStateException("return_request_idempotency_conflict");
+        }
+        for (var card : cards) {
+            var payout = recordedCards.stream().filter(value ->
+                    Objects.equals(value.getOriginalPaymentId(), card.originalPaymentId())
+                            && Objects.equals(value.getTerminalOperationId(), card.operationId())
+                            && value.getAmount().compareTo(Money.euros(card.amount())) == 0)
+                    .findFirst().orElseThrow(() -> new IllegalStateException("return_request_idempotency_conflict"));
+            var operation = terminalPayments.get(payout.getTerminalOperationId());
+            if (!Objects.equals(operation.getDocumentId(), refund.getId())
+                    || card.idempotencyKey() == null
+                    || !Objects.equals(operation.getIdempotencyKey(), card.idempotencyKey().trim())) {
+                throw new IllegalStateException("return_request_idempotency_conflict");
+            }
+        }
     }
 
     private static java.util.Map<String, Object> authorizationDetails(

@@ -616,6 +616,15 @@ public final class DesktopMigrationSession implements AutoCloseable {
         result.put("accepted", result.get("ready"));
         result.put("validationBlocking", validationBlocking);
         result.put("ruleImpacts", evidence.ruleImpacts());
+        String customerDefaultCountry = DesktopCustomerCountryConversion.read(plan);
+        if (customerDefaultCountry != null) {
+            long applied = partySafety.customerDefaultCountryAssignments();
+            result.put("conversionImpacts", Map.of("customerDefaultCountry", Map.of(
+                    "country", customerDefaultCountry, "customers", applied)));
+            Map<String, Object> conversionCounts = new LinkedHashMap<>(json.convertValue(result.get("counts"), Map.class));
+            conversionCounts.put("customerDefaultCountryApplied", applied);
+            result.put("counts", conversionCounts);
+        }
         if (hasPartyOmissions) {
             result.put("sourceOnlyParties", partyOmissions.audit());
             Map<String, Object> auditedCounts = new LinkedHashMap<>(json.convertValue(result.get("counts"), Map.class));

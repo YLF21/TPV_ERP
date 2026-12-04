@@ -18,6 +18,19 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface CommercialDocumentRepository extends JpaRepository<CommercialDocument, UUID> {
+    /** Requires a managed, locked draft and the caller's existing transaction. */
+    default void replacePendingSaleDraft(
+            CommercialDocument draft, CommercialDocument replacement) {
+        // Hibernate may insert new children before deleting collection orphans.
+        // Flush removals before reusing the unique (documento_id, posicion/orden) keys.
+        if (draft.removePendingSaleDraftDependentLines(replacement)) {
+            flush();
+        }
+        draft.clearPendingSaleDraftContent(replacement);
+        flush();
+        draft.replacePendingSaleDraft(replacement);
+    }
+
     @Query(value = """
             select 1
               from (select pg_advisory_xact_lock(

@@ -98,8 +98,8 @@ class SaasCustomerDocumentExcelTest {
     }
     @Test void receivedStatusLabelsMatchTheFiveRemoteStatesWithoutWeakeningLocalValidation() throws Exception {
         var base = request();
-        var statuses = java.util.Arrays.stream(DocumentStatus.values()).filter(value -> value != DocumentStatus.BORRADOR)
-                .collect(java.util.stream.Collectors.toMap(value -> value, Enum::name));
+        var statuses = Map.of(DocumentStatus.CONFIRMADO, "CONFIRMADO", DocumentStatus.PENDIENTE, "PENDIENTE",
+                DocumentStatus.PARCIAL, "PARCIAL", DocumentStatus.PAGADO, "PAGADO", DocumentStatus.ANULADO, "ANULADO");
         var columns = List.of(new CustomerDocumentExportRequest.Column("status", "Estado"),
                 new CustomerDocumentExportRequest.Column("currency", "Moneda"));
         var request = new CustomerDocumentExportRequest(base.customerId(), "tickets", null, null, null, List.of(), columns,

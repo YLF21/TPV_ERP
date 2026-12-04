@@ -133,6 +133,13 @@ export const gestionNavigationGroups: GestionNavigationGroup[] = [
     ],
   },
   {
+    key: "migrated-history",
+    labelKey: "migrationHistory.eyebrow",
+    icon: FileText,
+    direct: true,
+    destinations: [destination("migrationHistory", "migrationHistory.eyebrow", FileText)],
+  },
+  {
     key: "products",
     labelKey: "gestion.navigation.group.products",
     icon: Package,

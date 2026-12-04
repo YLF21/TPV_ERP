@@ -12,6 +12,7 @@ import com.tpverp.backend.party.SupplierRepository;
 import com.tpverp.backend.security.application.PermissionChecks;
 import com.tpverp.backend.shared.api.PagedResult;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -30,14 +31,17 @@ public class WarehouseInputReportService {
     private final WarehouseRepository warehouses;
     private final CurrentOrganization organization;
     private final OperationalWarehousePrintService printing;
+    private final WarehouseInputReportQueryRepository reports;
 
     public WarehouseInputReportService(WarehouseInputService inputs, SupplierRepository suppliers,
-            WarehouseRepository warehouses, CurrentOrganization organization, OperationalWarehousePrintService printing) {
+            WarehouseRepository warehouses, CurrentOrganization organization, OperationalWarehousePrintService printing,
+            WarehouseInputReportQueryRepository reports) {
         this.inputs = inputs;
         this.suppliers = suppliers;
         this.warehouses = warehouses;
         this.organization = organization;
         this.printing = printing;
+        this.reports = reports;
     }
 
     @Transactional(readOnly = true)
@@ -46,10 +50,30 @@ public class WarehouseInputReportService {
             Authentication authentication) {
         requireAccess(type, authentication);
 
-        var page = inputs.listPage(limit, cursor, type, dateFrom, dateTo);
-        var supplierIds = page.items().stream().map(value -> value.supplierId())
+        if (type == WarehouseInputDocumentType.ENTRADA_ALMACEN) {
+            var page = inputs.listPage(limit, cursor, type, dateFrom, dateTo);
+            return new PagedResult<>(enrich(page.items()), page.nextCursor(), page.hasMore());
+        }
+        var storeId = organization.currentStore().getId();
+        int pageSize = limit == null || limit <= 0 ? 500 : Math.min(500, limit);
+        var page = reports.findPage(storeId, type, dateFrom, dateTo, cursor, pageSize);
+        var nativeIds = page.items().stream().filter(row -> row.source().equals("NATIVE"))
+                .map(WarehouseInputReportQueryRepository.Reference::id).toList();
+        var historicalIds = page.items().stream().filter(row -> row.source().equals("MIGRATED"))
+                .map(WarehouseInputReportQueryRepository.Reference::id).toList();
+        var nativeIndex = enrich(inputs.reportViews(nativeIds)).stream()
+                .collect(Collectors.toMap(row -> row.document().id(), Function.identity()));
+        var historicalIndex = reports.historicalDocuments(storeId, historicalIds).stream()
+                .collect(Collectors.toMap(row -> row.historicalDocument().id(), Function.identity()));
+        var items = page.items().stream().map(row -> row.source().equals("NATIVE")
+                ? nativeIndex.get(row.id()) : historicalIndex.get(row.id())).filter(Objects::nonNull).toList();
+        return new PagedResult<>(items, page.nextCursor(), page.hasMore());
+    }
+
+    private List<WarehouseInputReportView> enrich(List<com.tpverp.backend.inventory.WarehouseInputView> documents) {
+        var supplierIds = documents.stream().map(value -> value.supplierId())
                 .filter(Objects::nonNull).distinct().toList();
-        var warehouseIds = page.items().stream().map(value -> value.warehouseId())
+        var warehouseIds = documents.stream().map(value -> value.warehouseId())
                 .filter(Objects::nonNull).distinct().toList();
         Map<UUID, Supplier> supplierIndex = supplierIds.isEmpty() ? Map.of()
                 : suppliers.findByCompanyIdAndIdIn(organization.currentCompany().getId(), supplierIds)
@@ -57,7 +81,7 @@ public class WarehouseInputReportService {
         Map<UUID, Warehouse> warehouseIndex = warehouseIds.isEmpty() ? Map.of()
                 : warehouses.findByStoreIdAndIdIn(organization.currentStore().getId(), warehouseIds)
                         .stream().collect(Collectors.toMap(Warehouse::getId, Function.identity()));
-        var items = page.items().stream().map(value -> {
+        return documents.stream().map(value -> {
             var supplier = value.supplierId() == null ? null : supplierIndex.get(value.supplierId());
             var warehouse = value.warehouseId() == null ? null : warehouseIndex.get(value.warehouseId());
             return new WarehouseInputReportView(value,
@@ -65,7 +89,6 @@ public class WarehouseInputReportService {
                     supplier == null ? null : supplier.getLegalName(),
                     warehouse == null ? null : warehouse.getName());
         }).toList();
-        return new PagedResult<>(items, page.nextCursor(), page.hasMore());
     }
 
     @Transactional(readOnly = true)

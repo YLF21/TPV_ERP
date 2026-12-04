@@ -404,8 +404,27 @@ public class CommercialDocument {
     }
 
     void replacePendingSaleDraft(CommercialDocument replacement) {
+        requirePendingSaleDraftReplacement(replacement);
+        replacePendingSaleDraftContent(replacement);
+    }
+
+    // Discount lines reference both their source line and adjustment. Remove them first
+    // so persistence can delete the remaining draft content without violating those FKs.
+    boolean removePendingSaleDraftDependentLines(CommercialDocument replacement) {
+        requirePendingSaleDraftReplacement(replacement);
+        return lineas.removeIf(line -> line.getSourceLineId() != null
+                || line.getDocumentAdjustmentId() != null);
+    }
+
+    void clearPendingSaleDraftContent(CommercialDocument replacement) {
+        requirePendingSaleDraftReplacement(replacement);
+        lineas.clear();
+        ajustes.clear();
+    }
+
+    private void requirePendingSaleDraftReplacement(CommercialDocument replacement) {
         Objects.requireNonNull(replacement, "replacement");
-        if (estado != DocumentStatus.BORRADOR
+        if (replacement == this || estado != DocumentStatus.BORRADOR
                 || (tipo != CommercialDocumentType.FACTURA_VENTA
                 && tipo != CommercialDocumentType.ALBARAN_VENTA)
                 || replacement.estado != DocumentStatus.BORRADOR
@@ -415,6 +434,9 @@ public class CommercialDocument {
                 || !tiendaId.equals(replacement.tiendaId)) {
             throw new IllegalStateException("sales_document_draft_not_editable");
         }
+    }
+
+    private void replacePendingSaleDraftContent(CommercialDocument replacement) {
         almacenId = replacement.almacenId;
         tipo = replacement.tipo;
         fecha = replacement.fecha;

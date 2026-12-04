@@ -58,6 +58,12 @@ public class CustomerDocumentExcelExportService {
             "number", "date", "type", "status", "base", "tax", "total", "terminal", "user");
     private static final Set<String> RECEIVED_COLUMNS = Set.of(
             "number", "date", "type", "status", "base", "tax", "total", "terminal", "user", "store", "currency");
+    // These are the wire contracts for operational documents, not every status in the reporting model.
+    private static final Set<DocumentStatus> LOCAL_STATUSES = Set.of(DocumentStatus.BORRADOR,
+            DocumentStatus.CONFIRMADO, DocumentStatus.PENDIENTE, DocumentStatus.PARCIAL,
+            DocumentStatus.PAGADO, DocumentStatus.ANULADO);
+    private static final Set<DocumentStatus> RECEIVED_STATUSES = Set.of(DocumentStatus.CONFIRMADO,
+            DocumentStatus.PENDIENTE, DocumentStatus.PARCIAL, DocumentStatus.PAGADO, DocumentStatus.ANULADO);
     private final CurrentOrganization organization;
     private final CustomerRepository customers;
     private final CustomerDocumentReportQueryRepository queries;
@@ -212,7 +218,7 @@ public class CustomerDocumentExcelExportService {
 
     private static void validateRequest(CustomerDocumentExportRequest request,
             Set<CommercialDocumentType> types, boolean filtered) {
-        validatePresentation(request, types, COLUMNS, EnumSet.allOf(DocumentStatus.class));
+        validatePresentation(request, types, COLUMNS, LOCAL_STATUSES);
         if (filtered ? request.documentIds() != null : request.documentIds() == null) {
             throw new IllegalArgumentException("La selección de documentos no corresponde a los filtros");
         }
@@ -227,7 +233,7 @@ public class CustomerDocumentExcelExportService {
 
     public static void validateReceivedPresentation(CustomerDocumentExportRequest request,
             Set<CommercialDocumentType> types) {
-        validatePresentation(request, types, RECEIVED_COLUMNS, EnumSet.complementOf(EnumSet.of(DocumentStatus.BORRADOR)));
+        validatePresentation(request, types, RECEIVED_COLUMNS, RECEIVED_STATUSES);
         if (request.columns().stream().noneMatch(column -> column.key().equals("currency"))) {
             throw new IllegalArgumentException("La exportación central debe identificar la moneda");
         }
@@ -238,6 +244,10 @@ public class CustomerDocumentExcelExportService {
         if (request.customerId() == null || request.columns() == null || request.columns().isEmpty()
                 || request.columns().size() > allowedColumns.size() || request.labels() == null) {
             throw new IllegalArgumentException("La configuración de exportación no es válida");
+        }
+        var statusFilter = request.queryFilter().status();
+        if (statusFilter != null && !requiredStatuses.contains(statusFilter)) {
+            throw new IllegalArgumentException("Estado de exportación no válido");
         }
         var seen = new HashSet<String>();
         for (var column : request.columns()) {
@@ -254,7 +264,7 @@ public class CustomerDocumentExcelExportService {
                 || !validLabel(request.labels().filters().dateTo()) || !validLabel(request.labels().filters().none())
                 || seen.contains("type") && (request.labels().types() == null
                     || types.stream().anyMatch(type -> !validLabel(request.labels().types().get(type))))
-                || (seen.contains("status") || request.queryFilter().status() != null) && (request.labels().statuses() == null
+                || (seen.contains("status") || statusFilter != null) && (request.labels().statuses() == null
                     || requiredStatuses.stream()
                         .anyMatch(status -> !validLabel(request.labels().statuses().get(status))))) {
             throw new IllegalArgumentException("Las etiquetas de exportación no son válidas");

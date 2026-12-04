@@ -20,11 +20,13 @@ final class DesktopPartyImportSafety {
     private final Map<String, List<Address>> books = new LinkedHashMap<>();
     private final List<String> issues = new ArrayList<>();
     private final Map<String, List<String>> rowIssues = new LinkedHashMap<>();
+    private String customerDefaultCountry;
     private String currentRow;
 
     static DesktopPartyImportSafety inspect(DesktopMigrationSession session, JsonNode plan,
             DesktopPartyReviews reviews, DesktopPartyOmissions omissions) {
         var result = new DesktopPartyImportSafety();
+        result.customerDefaultCountry = DesktopCustomerCountryConversion.read(plan);
         // Validate every selected row, including branches and excluded masters, before any insert.
         var expectedRows = new java.util.LinkedHashSet<String>();
         if (plan != null) for (JsonNode rule : plan.path("rules")) if (DesktopAddressFieldOmission.TYPE.equals(rule.path("type").asText()))
@@ -121,7 +123,12 @@ final class DesktopPartyImportSafety {
             Address value = book.get(i);
             var entry = new LinkedHashMap<String, Object>();
             entry.put("id", i == 0 ? target : MigrationImportSql.id(migration, "PARTY_ADDRESS", rowId + ":" + i));
-            entry.put("address", value.address); entry.put("phone", value.phone);
+            Map<String, String> address = value.address;
+            if (i == 0 && customerDefaultApplies(rowId)) {
+                address = new LinkedHashMap<>(address);
+                address.put("country", customerDefaultCountry);
+            }
+            entry.put("address", address); entry.put("phone", value.phone);
             entry.put("email", value.email); entry.put("notes", value.notes); entries.add(entry);
         }
         return JsonMapper.builder().build().writeValueAsString(entries);
@@ -129,6 +136,17 @@ final class DesktopPartyImportSafety {
 
     int addressCount(String rowId) { return books.get(rowId).size(); }
     String defaultCountry(String rowId) { return books.get(rowId).getFirst().address.get("country"); }
+    String customerCountry(String rowId) {
+        return customerDefaultApplies(rowId) ? customerDefaultCountry : defaultCountry(rowId);
+    }
+    long customerDefaultCountryAssignments() {
+        return books.keySet().stream().filter(this::customerDefaultApplies).count();
+    }
+    private boolean customerDefaultApplies(String rowId) {
+        return customerDefaultCountry != null && rowId.startsWith("cliente:")
+                && books.containsKey(rowId) && books.get(rowId).getFirst().countryResolved
+                && books.get(rowId).getFirst().address.get("country") == null;
+    }
     String defaultNotes(String rowId) { return books.get(rowId).getFirst().notes; }
 
     private void add(String owner, Address value) {

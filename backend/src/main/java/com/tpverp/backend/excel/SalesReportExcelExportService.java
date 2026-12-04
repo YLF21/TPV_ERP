@@ -110,9 +110,8 @@ public class SalesReportExcelExportService {
 
     private List<Map<String, Object>> rows(SalesReportExportRequest request, Authentication authentication) {
         return switch (request.reportKey()) {
-            case "salesReport.tickets" -> ticketReportRows(request);
-            case "salesReport.invoices" -> documentRows(
-                    documentReports.allInvoices(true, false), true, false);
+            case "salesReport.tickets" -> salesDocumentRows(request, true);
+            case "salesReport.invoices" -> salesDocumentRows(request, false);
             case "salesReport.inputInvoices" -> inputRows(request, WarehouseInputDocumentType.FACTURA_ENTRADA, authentication);
             case "salesReport.deliveryNotes" -> documentRows(
                     documentReports.allDeliveryNotes(true, false), false, false);
@@ -149,7 +148,7 @@ public class SalesReportExcelExportService {
         }).toList();
     }
 
-    private List<Map<String, Object>> ticketReportRows(SalesReportExportRequest request) {
+    private List<Map<String, Object>> salesDocumentRows(SalesReportExportRequest request, boolean tickets) {
         var filters = request.filters();
         var dateFilter = new CustomerDocumentReportFilter(null, null,
                 filters == null ? null : date(filters.dateFrom()),
@@ -157,14 +156,24 @@ public class SalesReportExcelExportService {
         var result = new ArrayList<Map<String, Object>>();
         String cursor = null;
         do {
-            var page = ticketReports.list(500, cursor, null, dateFilter);
-            result.addAll(filteredRows(request, page.items().stream().map(this::ticketReportRow).toList()));
+            com.tpverp.backend.shared.api.PagedResult<?> page;
+            List<Map<String, Object>> batch;
+            if (tickets) {
+                var ticketPage = ticketReports.list(500, cursor, null, dateFilter);
+                page = ticketPage;
+                batch = ticketPage.items().stream().map(this::ticketReportRow).toList();
+            } else {
+                var invoicePage = documentReports.listInvoices(500, cursor, true, false, null, dateFilter);
+                page = invoicePage;
+                batch = documentRows(invoicePage.items(), true, false);
+            }
+            result.addAll(filteredRows(request, batch));
             if (result.size() > MAX_ROWS) {
                 throw new IllegalArgumentException("El informe supera el limite de 50000 filas exportables");
             }
             if (!page.hasMore()) break;
             if (page.nextCursor() == null || page.nextCursor().equals(cursor)) {
-                throw new IllegalStateException("No se pudo continuar la paginacion del informe de tickets");
+                throw new IllegalStateException("No se pudo continuar la paginacion del informe de ventas");
             }
             cursor = page.nextCursor();
         } while (true);
@@ -312,14 +321,24 @@ public class SalesReportExcelExportService {
     }
 
     private Map<String, Object> inputRow(WarehouseInputReportView report) {
+        var historical = report.historicalDocument();
+        if (historical != null) {
+            var row = baseRow(historical.date(), "", "", null);
+            row.put(inputNumberColumn(historical.documentType()), historical.number());
+            row.put("supplier", report.supplierCode());
+            row.put("supplierName", report.supplierName());
+            row.put("productCount", historical.quantity());
+            row.put("base", historical.baseTotal());
+            row.put("tax", historical.taxTotal());
+            row.put("origin", "Migrado");
+            row.put("status", historical.status());
+            // This is the face value of the supplier document, not a payment or debt.
+            row.put("total", historical.total());
+            return row;
+        }
         var value = report.document();
         var row = baseRow(value.date(), "", "", null);
-        var numberColumn = switch (value.documentType()) {
-            case FACTURA_ENTRADA -> "invoice";
-            case ALBARAN_ENTRADA -> "deliveryNote";
-            case ENTRADA_ALMACEN -> "input";
-        };
-        row.put(numberColumn, value.number());
+        row.put(inputNumberColumn(value.documentType()), value.number());
         row.put("warehouse", report.warehouseName());
         row.put("supplier", report.supplierCode());
         row.put("supplierName", report.supplierName());
@@ -339,6 +358,14 @@ public class SalesReportExcelExportService {
         return warehouses.findAll().stream().collect(java.util.stream.Collectors.toMap(
                 com.tpverp.backend.catalog.Warehouse::getId,
                 com.tpverp.backend.catalog.Warehouse::getName));
+    }
+
+    private static String inputNumberColumn(WarehouseInputDocumentType type) {
+        return switch (type) {
+            case FACTURA_ENTRADA -> "invoice";
+            case ALBARAN_ENTRADA -> "deliveryNote";
+            case ENTRADA_ALMACEN -> "input";
+        };
     }
 
     private Map<String, Object> baseRow(
@@ -601,6 +628,7 @@ public class SalesReportExcelExportService {
             case "salesreport.status.pending", "pending", "pendiente" -> "PENDIENTE";
             case "salesreport.status.partial", "partial", "parcial" -> "PARCIAL";
             case "salesreport.status.paid", "paid", "pagado" -> "PAGADO";
+            case "salesreport.status.historico", "salesreport.status.migrated", "historico", "migrado", "migrated" -> "HISTORICO";
             case "salesreport.status.invoiced", "invoiced", "facturado" -> "FACTURADO";
             case "salesreport.status.partiallyreturned", "partially_returned" -> "PARTIALLY_RETURNED";
             case "salesreport.status.returned", "returned" -> "RETURNED";

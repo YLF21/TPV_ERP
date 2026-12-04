@@ -419,7 +419,7 @@ class CustomerDocumentExcelExportServiceTest {
         stubRows(rows);
         var filter = new CustomerDocumentExportRequest.Filters(" =SUM(1,2) ", DocumentStatus.CONFIRMADO,
                 LocalDate.of(2026, 9, 1), LocalDate.of(2026, 9, 30));
-        var statuses = EnumSet.allOf(DocumentStatus.class).stream().collect(Collectors.toMap(
+        var statuses = localStatusLabels().keySet().stream().collect(Collectors.toMap(
                 status -> status, status -> status == DocumentStatus.CONFIRMADO ? confirmedLabel : status.name()));
         var labels = new CustomerDocumentExportRequest.Labels("Documents", Map.of(),
                 statuses, null, null, null, null,
@@ -439,6 +439,15 @@ class CustomerDocumentExcelExportServiceTest {
             assertThat(sheet.getMergedRegions()).extracting(region -> region.formatAsString()).contains("A7:B7");
             assertFormulaTotal(sheet.getRow(10).getCell(1), "SUM(B10:B10)", "0.25");
         }
+    }
+
+    @Test
+    void nativeExportRejectsHistoricalStatusFilterBeforeReadingDocuments() {
+        var filter = new CustomerDocumentExportRequest.Filters(null, DocumentStatus.HISTORICO, null, null);
+        var request = request("tickets", filter, null, null, null, List.of(column("status", "Estado")));
+        assertThatThrownBy(() -> service.export(request, authentication("VENTA")))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage("Estado de exportación no válido");
+        verifyNoInteractions(queries, jdbc, customers, audit);
     }
 
     @Test
@@ -491,9 +500,13 @@ class CustomerDocumentExcelExportServiceTest {
                 new CustomerDocumentExportRequest.Labels("客户单据",
                         Map.of(CommercialDocumentType.TICKET, "小票", CommercialDocumentType.FACTURA_VENTA, "Factura",
                                 CommercialDocumentType.RECTIFICATIVA_VENTA, "Rectificativa", CommercialDocumentType.ALBARAN_VENTA, "Albarán"),
-                        Map.of(DocumentStatus.BORRADOR, "Borrador", DocumentStatus.CONFIRMADO, "Confirmado",
-                                DocumentStatus.ANULADO, "Anulado", DocumentStatus.PENDIENTE, "Pendiente",
-                                DocumentStatus.PARCIAL, "Parcial", DocumentStatus.PAGADO, "Pagado")));
+                        localStatusLabels()));
+    }
+
+    private static Map<DocumentStatus, String> localStatusLabels() {
+        return Map.of(DocumentStatus.BORRADOR, "Borrador", DocumentStatus.CONFIRMADO, "Confirmado",
+                DocumentStatus.ANULADO, "Anulado", DocumentStatus.PENDIENTE, "Pendiente",
+                DocumentStatus.PARCIAL, "Parcial", DocumentStatus.PAGADO, "Pagado");
     }
 
     private static CustomerDocumentExportRequest.Column column(String key, String label) {

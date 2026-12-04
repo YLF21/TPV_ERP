@@ -24,6 +24,7 @@ import com.tpverp.backend.document.TicketReportService;
 import com.tpverp.backend.document.TicketReportView;
 import com.tpverp.backend.document.WarehouseInputReportService;
 import com.tpverp.backend.document.WarehouseInputReportView;
+import com.tpverp.backend.document.HistoricalWarehouseInputReportView;
 import com.tpverp.backend.inventory.WarehouseInputDocumentType;
 import com.tpverp.backend.inventory.WarehouseInputStatus;
 import com.tpverp.backend.inventory.WarehouseInputView;
@@ -73,8 +74,10 @@ class SalesReportMultiFilterExportTest {
         var wrongTerminal = invoice("OTRACAJA", "C-001", "Ana", "CAJA 3", "GENERAL", DocumentStatus.PAGADO, "EFECTIVO");
         var wrongWarehouse = invoice("OTROALMACEN", "C-001", "Ana", "CAJA 1", "OTRO", DocumentStatus.PAGADO, "EFECTIVO");
         var wrongStatus = invoice("OTROESTADO", "C-001", "Ana", "CAJA 1", "GENERAL", DocumentStatus.ANULADO, "EFECTIVO");
-        when(reports.allInvoices(true, false)).thenReturn(List.of(mixed, card, transfer, wrongCustomer,
-                wrongUser, wrongTerminal, wrongWarehouse, wrongStatus));
+        when(reports.listInvoices(org.mockito.ArgumentMatchers.eq(500), org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.eq(true), org.mockito.ArgumentMatchers.eq(false),
+                org.mockito.ArgumentMatchers.isNull(), any())).thenReturn(new PagedResult<>(List.of(mixed, card, transfer, wrongCustomer,
+                wrongUser, wrongTerminal, wrongWarehouse, wrongStatus), null, false));
         var filters = new SalesReportExportRequest.Filters("", "", "legacy ignored", "legacy ignored", "", "legacy ignored", "", "", "",
                 List.of("Ana", "Luis"), List.of("C-001", "C-002"), null, List.of("EFECTIVO", "TARJETA"),
                 List.of("CAJA 1", "CAJA 2"), List.of("salesReport.status.paid", "salesReport.status.partial"), List.of("GENERAL", "RESERVA"));
@@ -98,10 +101,38 @@ class SalesReportMultiFilterExportTest {
         var invoices = List.of(
                 invoice("LEGACY", "C-001", "Ana", "CAJA 1", "GENERAL", DocumentStatus.PAGADO, "EFECTIVO"),
                 invoice("OTHER", "C-002", "Luis", "CAJA 2", "GENERAL", DocumentStatus.PAGADO, "TARJETA"));
-        when(reports.allInvoices(true, false)).thenReturn(invoices);
+        when(reports.listInvoices(org.mockito.ArgumentMatchers.eq(500), org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.eq(true), org.mockito.ArgumentMatchers.eq(false),
+                org.mockito.ArgumentMatchers.isNull(), any())).thenReturn(new PagedResult<>(invoices, null, false));
         var filters = new SalesReportExportRequest.Filters("", "", "Ana", "cliente c-001", "", "CASH", "", "", "",
                 List.of(), List.of(), null, List.of(), null, null, null);
         assertExportNumbers(request("salesReport.invoices", "invoice", filters), "LEGACY");
+    }
+
+    @Test
+    void migratedSupplierExportKeepsOriginalValueAndMissingFieldsWithoutNeedingAnOperationalInput() throws Exception {
+        var historical = new HistoricalWarehouseInputReportView(UUID.randomUUID(), WarehouseInputDocumentType.ALBARAN_ENTRADA,
+                "ORIGINAL-42", LocalDate.of(2026, 7, 31), "HISTORICO", 2, new BigDecimal("7.50"),
+                null, null, new BigDecimal("42.34"), false);
+        var row = new WarehouseInputReportView(null, null, "Proveedor original", null, "MIGRATED", historical);
+        when(inputs.listPage(eq(WarehouseInputDocumentType.ALBARAN_ENTRADA), eq(200), isNull(), any(), any(), eq(authentication)))
+                .thenReturn(new PagedResult<>(List.of(row), null, false));
+        var request = new SalesReportExportRequest("salesReport.inputDeliveryNotes", null, "", List.of(
+                new SalesReportExportRequest.Column("deliveryNote", "Número"),
+                new SalesReportExportRequest.Column("supplierName", "Proveedor"),
+                new SalesReportExportRequest.Column("productCount", "Cantidad"),
+                new SalesReportExportRequest.Column("warehouse", "Almacén"),
+                new SalesReportExportRequest.Column("total", "Total")));
+        try (var wb = new XSSFWorkbook(new ByteArrayInputStream(excel.export(request, authentication)))) {
+            var sheet = wb.getSheetAt(0);
+            assertThat(dataRows(sheet)).singleElement().satisfies(r -> {
+                assertThat(r.getCell(0).getStringCellValue()).isEqualTo("ORIGINAL-42");
+                assertThat(r.getCell(1).getStringCellValue()).isEqualTo("Proveedor original");
+                assertThat(r.getCell(2).getNumericCellValue()).isEqualTo(7.5);
+                assertThat(r.getCell(3).getStringCellValue()).isEmpty();
+                assertThat(r.getCell(4).getNumericCellValue()).isEqualTo(42.34);
+            });
+        }
     }
 
     @Test
@@ -178,7 +209,9 @@ class SalesReportMultiFilterExportTest {
     void selectsUnavailableAttributionOnlyInTheNewUserAndTerminalLists() throws Exception {
         var missing = invoice("SINATRIBUCION", "C-001", null, "  ", "GENERAL", DocumentStatus.PAGADO, "EFECTIVO");
         var known = invoice("CONATRIBUCION", "C-001", "Ana", "CAJA 1", "GENERAL", DocumentStatus.PAGADO, "EFECTIVO");
-        when(reports.allInvoices(true, false)).thenReturn(List.of(missing, known));
+        when(reports.listInvoices(org.mockito.ArgumentMatchers.eq(500), org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.eq(true), org.mockito.ArgumentMatchers.eq(false),
+                org.mockito.ArgumentMatchers.isNull(), any())).thenReturn(new PagedResult<>(List.of(missing, known), null, false));
         var filters = new SalesReportExportRequest.Filters("", "", "", "", "", "", "", "", "",
                 List.of("salesReport.value.unavailable"), null, null, null, List.of("salesReport.value.unavailable"), null, null);
         assertExportNumbers(request("salesReport.invoices", "invoice", filters), "SINATRIBUCION");
@@ -192,7 +225,9 @@ class SalesReportMultiFilterExportTest {
         var lower = invoice("MINUSCULAS", "C-001", "Ana", "CAJA 1", "GENERAL", DocumentStatus.PAGADO, "mi vale");
         var accent = invoice("ACENTO", "C-001", "Ana", "CAJA 1", "GENERAL", DocumentStatus.PAGADO, "Mí Vale");
         var discount = invoice("DESCUENTO", "C-001", "Ana", "CAJA 1", "GENERAL", DocumentStatus.PAGADO, "DISCOUNT");
-        when(reports.allInvoices(true, false)).thenReturn(List.of(exact, lower, accent, discount));
+        when(reports.listInvoices(org.mockito.ArgumentMatchers.eq(500), org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.eq(true), org.mockito.ArgumentMatchers.eq(false),
+                org.mockito.ArgumentMatchers.isNull(), any())).thenReturn(new PagedResult<>(List.of(exact, lower, accent, discount), null, false));
         var filters = new SalesReportExportRequest.Filters("", "", "", "", "", "", "", "", "",
                 null, null, null, List.of(" Mi Vale ", "salesReport.column.discount"), null, null, null);
         assertExportNumbers(request("salesReport.invoices", "invoice", filters), "EXACTO", "DESCUENTO");
@@ -202,7 +237,9 @@ class SalesReportMultiFilterExportTest {
     void aCustomPaymentContainingACommaDoesNotMatchTheDisplayTextOfMixedPayments() throws Exception {
         var custom = invoice("PERSONALIZADO", "C-001", "Ana", "CAJA 1", "GENERAL", DocumentStatus.PAGADO, "EFECTIVO, TARJETA");
         var mixed = invoice("MIXTO", "C-001", "Ana", "CAJA 1", "GENERAL", DocumentStatus.PAGADO, "EFECTIVO", "TARJETA");
-        when(reports.allInvoices(true, false)).thenReturn(List.of(custom, mixed));
+        when(reports.listInvoices(org.mockito.ArgumentMatchers.eq(500), org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.eq(true), org.mockito.ArgumentMatchers.eq(false),
+                org.mockito.ArgumentMatchers.isNull(), any())).thenReturn(new PagedResult<>(List.of(custom, mixed), null, false));
         var filters = new SalesReportExportRequest.Filters("", "", "", "", "", "", "", "", "",
                 null, null, null, List.of("EFECTIVO, TARJETA"), null, null, null);
         assertExportNumbers(request("salesReport.invoices", "invoice", filters), "PERSONALIZADO");
@@ -214,7 +251,9 @@ class SalesReportMultiFilterExportTest {
     void multipleStatusesMatchDocumentStatusInsteadOfAnyPaymentWithTheSameName() throws Exception {
         var paid = invoice("PAGADO", "C-001", "Ana", "CAJA 1", "GENERAL", DocumentStatus.PAGADO, "PENDIENTE");
         var pending = invoice("PENDIENTE", "C-001", "Ana", "CAJA 1", "GENERAL", DocumentStatus.PENDIENTE, "EFECTIVO");
-        when(reports.allInvoices(true, false)).thenReturn(List.of(paid, pending));
+        when(reports.listInvoices(org.mockito.ArgumentMatchers.eq(500), org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.eq(true), org.mockito.ArgumentMatchers.eq(false),
+                org.mockito.ArgumentMatchers.isNull(), any())).thenReturn(new PagedResult<>(List.of(paid, pending), null, false));
         var filters = new SalesReportExportRequest.Filters("", "", "", "", "", "", "", "", "",
                 null, null, null, null, null, List.of("PENDIENTE"), null);
         assertExportNumbers(request("salesReport.invoices", "invoice", filters), "PENDIENTE");

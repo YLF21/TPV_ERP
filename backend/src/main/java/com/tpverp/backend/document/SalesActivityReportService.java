@@ -35,6 +35,7 @@ public class SalesActivityReportService {
     private final DocumentAttributionResolver attributions;
     private final CurrentOrganization organization;
     private final DailyCommercialReportService dailyReports;
+    private final SalesActivityHistoryRepository history;
 
     public SalesActivityReportService(
             CommercialDocumentRepository documents,
@@ -46,7 +47,6 @@ public class SalesActivityReportService {
         this(documents, relations, refunds, payments, attributions, organization, null);
     }
 
-    @Autowired
     public SalesActivityReportService(
             CommercialDocumentRepository documents,
             DocumentRelationRepository relations,
@@ -55,6 +55,19 @@ public class SalesActivityReportService {
             DocumentAttributionResolver attributions,
             CurrentOrganization organization,
             DailyCommercialReportService dailyReports) {
+        this(documents, relations, refunds, payments, attributions, organization, dailyReports, null);
+    }
+
+    @Autowired
+    public SalesActivityReportService(
+            CommercialDocumentRepository documents,
+            DocumentRelationRepository relations,
+            RefundTenderRepository refunds,
+            DocumentPaymentRepository payments,
+            DocumentAttributionResolver attributions,
+            CurrentOrganization organization,
+            DailyCommercialReportService dailyReports,
+            SalesActivityHistoryRepository history) {
         this.documents = documents;
         this.relations = relations;
         this.refunds = refunds;
@@ -62,6 +75,7 @@ public class SalesActivityReportService {
         this.attributions = attributions;
         this.organization = organization;
         this.dailyReports = dailyReports;
+        this.history = history;
     }
 
     @Transactional(readOnly = true)
@@ -79,9 +93,11 @@ public class SalesActivityReportService {
                     legacy.netSalesTotal(), legacy.paymentMethods(),
                     legacy.counts(), legacy.users(),
                     DailyOperationsSupplement.from(authoritative),
-                    LocalDate.now(ZoneId.of(organization.currentStore().getTimezone())));
+                    LocalDate.now(ZoneId.of(organization.currentStore().getTimezone())))
+                    .withMigratedSales(history == null ? null : history.dailyContribution(legacy.storeId(), date));
         }
-        return legacyDaily(date);
+        var legacy = legacyDaily(date);
+        return legacy.withMigratedSales(history == null ? null : history.dailyContribution(legacy.storeId(), date));
     }
 
     private SalesDailySummaryView legacyDaily(LocalDate date) {
@@ -186,10 +202,12 @@ public class SalesActivityReportService {
                 : documents.findSalesActivityDocumentsAfter(
                         store.getId(), range.from(), range.to(), parsed.date(),
                         parsed.occurredAt(), parsed.id(), pageable);
-        boolean hasMore = values.size() > limit;
-        var page = hasMore ? new ArrayList<>(values.subList(0, limit)) : values;
-        var rows = rows(store.getId(), page);
-        String nextCursor = hasMore ? cursorFor(page.get(page.size() - 1)) : null;
+        var merged = mergeRows(rows(store.getId(), values), history == null ? List.of()
+                : history.documents(store.getId(), range.from(), range.to(), parsed.date(),
+                        parsed.occurredAt(), parsed.id(), limit + 1));
+        boolean hasMore = merged.size() > limit;
+        var rows = hasMore ? List.copyOf(merged.subList(0, limit)) : merged;
+        String nextCursor = hasMore ? cursorFor(rows.get(rows.size() - 1)) : null;
         long ticketCount = documents.countSalesActivityTickets(
                 store.getId(), range.from(), range.to());
         long invoiceCount = documents.countSalesActivityInvoiceDocuments(
@@ -198,6 +216,12 @@ public class SalesActivityReportService {
                         store.getId(), range.from(), range.to());
         var total = Money.euros(documents.sumSalesActivityTotal(
                 store.getId(), range.from(), range.to()));
+        if (history != null) {
+            var historical = history.totals(store.getId(), range.from(), range.to());
+            ticketCount += historical.ticketCount();
+            invoiceCount += historical.invoiceCount();
+            total = Money.euros(total.add(historical.total()));
+        }
         return new SalesActivityDocumentPageView(
                 rows, nextCursor, hasMore, ticketCount, invoiceCount, total,
                 range.from(), range.to(), LocalDate.now(ZoneId.of(store.getTimezone())));
@@ -225,9 +249,7 @@ public class SalesActivityReportService {
                 : documents.findSalesActivityDailyAfter(
                         store.getId(), range.from(), range.to(), cursorDate,
                         PageRequest.of(0, limit + 1));
-        var hasMore = values.size() > limit;
-        var pageValues = hasMore ? values.subList(0, limit) : values;
-        var items = pageValues.stream()
+        var nativeItems = values.stream()
                 .map(value -> new SalesActivityDailyRowView(
                         value.getDate(),
                         projectionTicketCount(value),
@@ -235,16 +257,22 @@ public class SalesActivityReportService {
                         Money.euros(value.getTotal() == null
                                 ? BigDecimal.ZERO : value.getTotal())))
                 .toList();
+        var merged = mergeDaily(nativeItems, history == null ? List.of()
+                : history.daily(store.getId(), range.from(), range.to(), cursorDate, limit + 1));
+        var hasMore = merged.size() > limit;
+        var items = hasMore ? List.copyOf(merged.subList(0, limit)) : merged;
         var totals = documents.sumSalesActivityDaily(
                 store.getId(), range.from(), range.to());
+        var historical = history == null ? new SalesActivityDailyRowView(range.from(), 0, 0, BigDecimal.ZERO)
+                : history.totals(store.getId(), range.from(), range.to());
         return new SalesActivityDailyDocumentPageView(
                 items,
                 hasMore ? items.get(items.size() - 1).date().toString() : null,
                 hasMore,
-                totalTicketCount(totals),
-                totalInvoiceCount(totals),
-                Money.euros(totals == null || totals.getTotal() == null
-                        ? BigDecimal.ZERO : totals.getTotal()),
+                totalTicketCount(totals) + historical.ticketCount(),
+                totalInvoiceCount(totals) + historical.invoiceCount(),
+                Money.euros((totals == null || totals.getTotal() == null
+                        ? BigDecimal.ZERO : totals.getTotal()).add(historical.total())),
                 range.from(),
                 range.to(),
                 LocalDate.now(ZoneId.of(store.getTimezone())));
@@ -285,9 +313,12 @@ public class SalesActivityReportService {
                     : documents.findSalesActivityDocumentsAfter(
                             store.getId(), range.from(), range.to(), parsed.date(),
                             parsed.occurredAt(), parsed.id(), PageRequest.of(0, MAX_LIMIT + 1));
-            boolean hasMore = values.size() > MAX_LIMIT;
-            var page = hasMore ? new ArrayList<>(values.subList(0, MAX_LIMIT)) : values;
-            result.addAll(rows(store.getId(), page));
+            var merged = mergeRows(rows(store.getId(), values), history == null ? List.of()
+                    : history.documents(store.getId(), range.from(), range.to(), parsed.date(),
+                            parsed.occurredAt(), parsed.id(), MAX_LIMIT + 1));
+            boolean hasMore = merged.size() > MAX_LIMIT;
+            var page = hasMore ? merged.subList(0, MAX_LIMIT) : merged;
+            result.addAll(page);
             if (result.size() > MAX_EXPORT_ROWS) {
                 throw new IllegalArgumentException(
                         "El informe supera el limite de 50000 filas exportables");
@@ -309,13 +340,15 @@ public class SalesActivityReportService {
                             PageRequest.of(0, MAX_EXPORT_ROWS + 1))
                     : documents.findSalesActivityDailyAfter(store.getId(), range.from(), range.to(),
                             cursor, PageRequest.of(0, MAX_EXPORT_ROWS + 1));
-            var hasMore = values.size() > MAX_EXPORT_ROWS;
-            var page = hasMore ? values.subList(0, MAX_EXPORT_ROWS) : values;
-            for (var value : page) {
-                result.add(new SalesActivityDailyRowView(
+            var nativeItems = values.stream().map(value -> new SalesActivityDailyRowView(
                         value.getDate(), projectionTicketCount(value), projectionInvoiceCount(value),
-                        Money.euros(value.getTotal() == null ? BigDecimal.ZERO : value.getTotal())));
-            }
+                        Money.euros(value.getTotal() == null ? BigDecimal.ZERO : value.getTotal())))
+                    .toList();
+            var merged = mergeDaily(nativeItems, history == null ? List.of()
+                    : history.daily(store.getId(), range.from(), range.to(), cursor, MAX_EXPORT_ROWS + 1));
+            var hasMore = merged.size() > MAX_EXPORT_ROWS;
+            var page = hasMore ? merged.subList(0, MAX_EXPORT_ROWS) : merged;
+            result.addAll(page);
             if (result.size() > MAX_EXPORT_ROWS) {
                 throw new IllegalArgumentException("El informe supera el limite de 50000 dias exportables");
             }
@@ -329,7 +362,34 @@ public class SalesActivityReportService {
         var store = organization.currentStore();
         var current = LocalDate.now(ZoneId.of(store.getTimezone()));
         var earliest = documents.findFirstSalesActivityDate(store.getId());
+        if (history != null) {
+            var historical = history.earliest(store.getId());
+            if (historical != null && (earliest == null || historical.isBefore(earliest))) earliest = historical;
+        }
         return new SalesActivityFilterOptionsView(earliest == null ? current : earliest, current);
+    }
+
+    private static List<SalesActivityDocumentRowView> mergeRows(
+            List<SalesActivityDocumentRowView> nativeRows, List<SalesActivityDocumentRowView> historical) {
+        return java.util.stream.Stream.concat(nativeRows.stream(), historical.stream())
+                .sorted(Comparator.comparing(SalesActivityDocumentRowView::date)
+                        .thenComparing(row -> row.occurredAt() == null ? Instant.EPOCH : row.occurredAt())
+                        .thenComparing(row -> row.id().toString()).reversed())
+                .toList();
+    }
+
+    private static List<SalesActivityDailyRowView> mergeDaily(
+            List<SalesActivityDailyRowView> nativeRows, List<SalesActivityDailyRowView> historical) {
+        var byDate = new java.util.TreeMap<LocalDate, SalesActivityDailyRowView>(Comparator.reverseOrder());
+        java.util.stream.Stream.concat(nativeRows.stream(), historical.stream()).forEach(row ->
+                byDate.merge(row.date(), row, (left, right) -> new SalesActivityDailyRowView(left.date(),
+                        left.ticketCount() + right.ticketCount(), left.invoiceCount() + right.invoiceCount(),
+                        Money.euros(left.total().add(right.total())))));
+        return List.copyOf(byDate.values());
+    }
+
+    private static String cursorFor(SalesActivityDocumentRowView row) {
+        return row.date() + "|" + (row.occurredAt() == null ? Instant.EPOCH : row.occurredAt()) + "|" + row.id();
     }
 
     private List<SalesActivityDocumentRowView> rows(

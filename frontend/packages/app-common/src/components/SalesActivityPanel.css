@@ -456,6 +456,27 @@ html body .sales-activity-toolbar--list .sales-activity-output-actions kbd { bor
   text-decoration-color: #a85757;
 }
 
+.sales-documents-table tbody tr.sales-document-row--migrated {
+  background: #f0f4f8;
+  cursor: pointer;
+}
+
+.sales-documents-table tbody tr.sales-document-row--migrated:focus-visible {
+  outline: 2px solid #1e4771;
+  outline-offset: -2px;
+}
+
+.sales-document-status--migrated {
+  border-color: #7d8ba1;
+  background: #e9eef5;
+  color: #23395a;
+}
+
+.sales-daily-migrated {
+  color: #23395a;
+  font-weight: 600;
+}
+
 .sales-documents-column--total {
   text-align: right;
   font-variant-numeric: tabular-nums;

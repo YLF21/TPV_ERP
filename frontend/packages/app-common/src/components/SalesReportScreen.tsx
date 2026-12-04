@@ -50,6 +50,7 @@ import { TopDateTime } from "./TopDateTime";
 import { ScreenContextFooter } from "./ScreenContextFooter";
 import { TableLayoutHeaderCell } from "./TableLayoutHeaderCell";
 import { SalesActivityPanel } from "./SalesActivityPanel";
+import { MigratedDocumentDetailDialog, migratedLabel } from "./MigratedDocumentDetailDialog";
 import { ReportDateRangeFilter, isValidReportDate, reportDateRangeLabel, type ReportDateRange } from "./ReportDateRangeFilter";
 import { visibleTableColumns } from "./tableLayoutPreferences";
 import type { TableColumnDefinition, TableLayout } from "./tableLayoutPreferences";
@@ -554,7 +555,7 @@ type TicketCancellationReceipt = {
 };
 
 function canOpenDocumentPreview(row: Record<string, string> | undefined) {
-  return Boolean(row?.__documentId || row?.__warehouseDocumentPayload);
+  return Boolean(row?.__documentId || row?.__warehouseDocumentPayload || row?.__migratedWarehouseDocumentId);
 }
 
 function warehouseDocumentDetail(row: Record<string, string>): SalesDocumentDetail {
@@ -638,7 +639,7 @@ export function canOpenOperationalTimeline(
   reportKey: string,
   row: Record<string, string> | undefined
 ) {
-  if (app !== "gestion" || !row?.__documentId) return false;
+  if (app !== "gestion" || !row?.__documentId || row.__documentStatus === "HISTORICO") return false;
   if (session.permissions.includes("ADMIN")) return true;
   if (!session.permissions.includes("APP_GESTION_ACCESS")) return false;
   if (isPurchaseDocumentReport(reportKey)) {
@@ -653,7 +654,8 @@ export function canManageSalesInvoiceRectification(
   reportKey: string,
   row: Record<string, string> | undefined
 ) {
-  if (app !== "gestion" || reportKey !== "salesReport.invoices" || !row?.__documentId) return false;
+  if (app !== "gestion" || reportKey !== "salesReport.invoices" || !row?.__documentId
+    || row.__documentStatus === "HISTORICO") return false;
   if (!canAccessSalesInvoiceRectification(session)) return false;
   if (row.__documentType === "RECTIFICATIVA_VENTA") return row.__documentStatus === "BORRADOR";
   return row.__documentType === "FACTURA_VENTA"
@@ -744,6 +746,8 @@ type WarehouseOutputView = {
 
 type WarehouseInputView = {
   id?: string;
+  reportOrigin?: "NATIVE" | "MIGRATED";
+  historicalQuantity?: number | string | null;
   documentType?: "FACTURA_ENTRADA" | "ALBARAN_ENTRADA" | "ENTRADA_ALMACEN";
   externalNumber?: string | null;
   subtotal?: number | string;
@@ -782,16 +786,38 @@ type WarehouseInputView = {
 };
 
 type WarehouseInputReportView = {
-  document: WarehouseInputView;
+  document: WarehouseInputView | null;
   supplierCode: string | null;
   supplierName: string | null;
   warehouseName: string | null;
+  reportOrigin?: "NATIVE" | "MIGRATED";
+  historicalDocument?: {
+    id: string;
+    documentType: "FACTURA_ENTRADA" | "ALBARAN_ENTRADA";
+    number: string | null;
+    date: string | null;
+    status: "HISTORICO";
+    quantity: number | string | null;
+    baseTotal: number | string | null;
+    taxTotal: number | string | null;
+    total: number | string | null;
+  } | null;
 };
 
 function reportWarehouseInputs(items: WarehouseInputReportView[]): WarehouseInputView[] {
-  return items.map(({ document, supplierCode, supplierName, warehouseName }) => ({
-    ...document, supplierCode, supplierName, warehouseName
-  }));
+  return items.flatMap(({ document, supplierCode, supplierName, warehouseName, reportOrigin, historicalDocument }) => {
+    if (reportOrigin === "MIGRATED") {
+      if (!historicalDocument) return [];
+      return [{
+        id: historicalDocument.id, documentType: historicalDocument.documentType,
+        reportOrigin, historicalQuantity: historicalDocument.quantity,
+        number: historicalDocument.number, date: historicalDocument.date ?? undefined,
+        status: historicalDocument.status,
+        total: historicalDocument.total ?? undefined, supplierCode, supplierName, warehouseName
+      }];
+    }
+    return document ? [{ ...document, supplierCode, supplierName, warehouseName }] : [];
+  });
 }
 
 type ReportWarehouseOption = {
@@ -1226,7 +1252,9 @@ function buildFilteredTotals(
         }, 0))];
       }
       if (["tickets", "invoice", "productCount"].includes(attribute)) {
-        return [attribute, formatWholeNumber(rows.reduce((sum, row) => sum + parseAmount(row[attribute] ?? ""), 0))];
+        const sum = rows.reduce((total, row) => total + parseAmount(row[attribute] ?? ""), 0);
+        return [attribute, attribute === "productCount" && isPurchaseDocumentReport(reportKey)
+          ? formatQuantity(sum) : formatWholeNumber(sum)];
       }
       if (attribute === "status") {
         return [attribute, formatWholeNumber(rows.length)];
@@ -1271,6 +1299,7 @@ export function formatReportDisplayValue(
   value: string,
   locale: LocaleCode
 ) {
+  if (value === "—") return value;
   if (attribute === "globalDiscount" && value.trim()) {
     return `${new Intl.NumberFormat(localeTag(locale), { maximumFractionDigits: 2 }).format(parseAmount(value))} %`;
   }
@@ -1634,6 +1663,8 @@ export function buildDocumentReports(
     warehouse.name ?? warehouse.nombre ?? warehouse.id
   ]));
   const warehouseName = (warehouseId: string) => warehouseNames.get(warehouseId) ?? warehouseId;
+  const historicalAmount = (document: DocumentView, value: number | string | null | undefined) =>
+    document.estado === "HISTORICO" && value == null ? unavailable : formatAmount(Number(value ?? 0));
   const ticketRows = tickets.map((document) => ({
     __documentId: document.id || "",
     __documentStatus: document.estado || "",
@@ -1649,11 +1680,11 @@ export function buildDocumentReports(
     payment: ticketPaymentText(document),
     __filterPaymentMethods: JSON.stringify(ticketPaymentText(document).split(" + ")),
     comment: document.comentarioInterno || "",
-    base: formatAmount(Number(document.base ?? 0)),
-    tax: formatAmount(Number(document.impuesto ?? 0)),
-    discount: formatAmount(Number(document.descuentoGlobal ?? 0)),
-    memberBalance: formatAmount(Number(document.memberBalance ?? 0)),
-    total: formatAmount(Number(document.total ?? 0)),
+    base: historicalAmount(document, document.base),
+    tax: historicalAmount(document, document.impuesto),
+    discount: historicalAmount(document, document.descuentoGlobal),
+    memberBalance: historicalAmount(document, document.memberBalance),
+    total: historicalAmount(document, document.total),
     __effectiveTotal: formatAmount(Number(document.effectiveTotal ?? document.total ?? 0))
   }));
   const invoiceRows = invoices.filter(isSalesDocument).map((document) => ({
@@ -1672,31 +1703,35 @@ export function buildDocumentReports(
     __filterPaymentMethods: JSON.stringify(document.paymentMethods?.length
       ? document.paymentMethods.filter(Boolean) : (document.payments ?? []).map(payment => payment.methodName).filter(Boolean)),
     status: documentStatus(document),
-    pending: formatAmount(pendingAmount(document)),
+    pending: document.estado === "HISTORICO" ? unavailable : formatAmount(pendingAmount(document)),
     comment: document.comentarioInterno || document.numeroExterno || "",
-    base: formatAmount(Number(document.base ?? 0)),
-    tax: formatAmount(Number(document.impuesto ?? 0)),
-    discount: formatAmount(Number(document.descuentoGlobal ?? 0)),
-    memberBalance: formatAmount(Number(document.memberBalance ?? 0)),
-    total: formatAmount(Number(document.total ?? 0))
+    base: historicalAmount(document, document.base),
+    tax: historicalAmount(document, document.impuesto),
+    discount: historicalAmount(document, document.descuentoGlobal),
+    memberBalance: historicalAmount(document, document.memberBalance),
+    total: historicalAmount(document, document.total)
   }));
   const purchaseRow = (input: WarehouseInputView) => ({
     __warehouseDocumentId: input.id || "",
     __warehouseDocumentKind: "INPUT",
-    __warehouseDocumentPayload: JSON.stringify(input),
-    date: formatBackendDate(input.date),
-    supplier: input.supplierCode || "",
-    supplierName: input.supplierName || "",
-    warehouse: input.warehouseName || "",
-    productCount: formatQuantity(sumInputQuantity(input)),
-    comment: input.concept || input.externalNumber || "",
-    status: documentStatus({ estado: input.status }),
-    subtotal: formatAmount(Number(input.subtotal ?? 0)),
-    globalDiscount: String(input.globalDiscount ?? 0),
-    total: formatAmount(Number(input.total ?? 0))
+    __warehouseDocumentPayload: input.reportOrigin === "MIGRATED" ? "" : JSON.stringify(input),
+    __documentStatus: input.reportOrigin === "MIGRATED" ? "HISTORICO" : "",
+    __migratedWarehouseDocumentId: input.reportOrigin === "MIGRATED" ? input.id || "" : "",
+    date: input.reportOrigin === "MIGRATED" ? formatBackendDate(input.date) || "—" : formatBackendDate(input.date),
+    supplier: input.supplierCode || (input.reportOrigin === "MIGRATED" ? "—" : ""),
+    supplierName: input.supplierName || (input.reportOrigin === "MIGRATED" ? "—" : ""),
+    warehouse: input.warehouseName || (input.reportOrigin === "MIGRATED" ? "—" : ""),
+    productCount: input.reportOrigin === "MIGRATED"
+      ? input.historicalQuantity == null ? "—" : formatQuantity(input.historicalQuantity)
+      : formatQuantity(sumInputQuantity(input)),
+    comment: input.concept || input.externalNumber || (input.reportOrigin === "MIGRATED" ? "—" : ""),
+    status: input.reportOrigin === "MIGRATED" ? "HISTORICO" : documentStatus({ estado: input.status }),
+    subtotal: input.reportOrigin === "MIGRATED" && input.subtotal == null ? "—" : formatAmount(Number(input.subtotal ?? 0)),
+    globalDiscount: input.reportOrigin === "MIGRATED" ? "—" : String(input.globalDiscount ?? 0),
+    total: input.reportOrigin === "MIGRATED" && input.total == null ? "—" : formatAmount(Number(input.total ?? 0))
   });
   const inputInvoiceRows = warehouseInputs.filter((input) => input.documentType === "FACTURA_ENTRADA")
-    .map((input) => ({ ...purchaseRow(input), invoice: input.number || "" }));
+    .map((input) => ({ ...purchaseRow(input), invoice: input.number || (input.reportOrigin === "MIGRATED" ? "—" : "") }));
   const deliveryNoteRows = deliveryNotes.filter(isSalesDocument).map((document) => ({
     __documentId: document.id || "",
     date: formatBackendDate(document.fecha),
@@ -1714,7 +1749,7 @@ export function buildDocumentReports(
     total: formatAmount(Number(document.total ?? 0))
   }));
   const inputDeliveryNoteRows = warehouseInputs.filter((input) => input.documentType === "ALBARAN_ENTRADA")
-    .map((input) => ({ ...purchaseRow(input), deliveryNote: input.number || "" }));
+    .map((input) => ({ ...purchaseRow(input), deliveryNote: input.number || (input.reportOrigin === "MIGRATED" ? "—" : "") }));
   const warehouseOutputRows = warehouseOutputs.map((output) => ({
     __warehouseDocumentId: output.id || "",
     __warehouseDocumentKind: "OUTPUT",
@@ -2087,6 +2122,8 @@ export function SalesReportScreen({
   const previewGiftReceiptButtonRef = useRef<HTMLButtonElement | null>(null);
   const [activityDocumentId, setActivityDocumentId] = useState<string | null>(null);
   const [documentPreviewRow, setDocumentPreviewRow] = useState<Record<string, string> | null>(null);
+  const [migratedPreviewId, setMigratedPreviewId] = useState<string | null>(null);
+  const [migratedWarehousePreviewId, setMigratedWarehousePreviewId] = useState<string | null>(null);
   const [documentPreview, setDocumentPreview] = useState<SalesDocumentDetail | null>(null);
   const documentPreviewRequestId = useRef(0);
   const [documentPreviewLoading, setDocumentPreviewLoading] = useState(false);
@@ -2560,6 +2597,14 @@ export function SalesReportScreen({
 
   async function openDocumentPreview(row: Record<string, string>) {
     if (!canOpenDocumentPreview(row)) return;
+    if (row.__migratedWarehouseDocumentId) {
+      setMigratedWarehousePreviewId(row.__migratedWarehouseDocumentId);
+      return;
+    }
+    if (row.__documentStatus === "HISTORICO") {
+      setMigratedPreviewId(row.__documentId);
+      return;
+    }
     const requestId = ++documentPreviewRequestId.current;
     setDocumentPreviewRow(row);
     setDocumentPreview(null);
@@ -2804,7 +2849,8 @@ export function SalesReportScreen({
   }
 
   async function printDocumentCopy() {
-    if (!documentPreviewRow || !documentPreview || documentPreviewPrinting || reportDocumentPrinting) return;
+    if (!documentPreviewRow || documentPreviewRow.__documentStatus === "HISTORICO"
+      || !documentPreview || documentPreviewPrinting || reportDocumentPrinting) return;
     setDocumentPreviewPrinting(true);
     setDocumentPreviewPrintMessage("");
     try {
@@ -2815,7 +2861,8 @@ export function SalesReportScreen({
   }
 
   async function printSelectedDocument() {
-    if (!selectedReportRow || !canOpenDocumentPreview(selectedReportRow) || reportDocumentPrinting || documentPreviewPrinting) return;
+    if (!selectedReportRow || selectedReportRow.__documentStatus === "HISTORICO"
+      || !canOpenDocumentPreview(selectedReportRow) || reportDocumentPrinting || documentPreviewPrinting) return;
     const preopenedBrowserPreview = hasDesktopHardwareBridge()
       ? undefined
       : window.open("", "_blank", "popup=yes,width=1040,height=820");
@@ -2840,7 +2887,8 @@ export function SalesReportScreen({
     row = documentPreviewRow,
     feedbackTarget: "preview" | "report" = "preview"
   ) {
-    if (!row || !canOpenDocumentPreview(row) || !session.accessToken || documentPreviewExporting) return;
+    if (!row || row.__documentStatus === "HISTORICO"
+      || !canOpenDocumentPreview(row) || !session.accessToken || documentPreviewExporting) return;
     setDocumentPreviewExporting(true);
     if (feedbackTarget === "preview") setDocumentPreviewPrintMessage("");
     else setReportNotice({ kind: "info", message: t("salesReport.documentExportingExcel") });
@@ -3872,7 +3920,8 @@ export function SalesReportScreen({
   }
 
   function renderReportToolbar() {
-    const selectedDocumentCanPrint = canOpenDocumentPreview(selectedReportRow) && !reportDocumentPrinting;
+    const selectedDocumentCanPrint = selectedReportRow?.__documentStatus !== "HISTORICO"
+      && canOpenDocumentPreview(selectedReportRow) && !reportDocumentPrinting;
     const searchField = (
       <label className={`report-search${app !== "pda" ? " erp-search-frame" : ""}`} hidden={isDailySalesReport}>
           <img alt="" src={searchIcon} />
@@ -3940,7 +3989,7 @@ export function SalesReportScreen({
               {(selectedReport === "salesReport.tickets" || isCommercialDocumentReport) && (
                 <>
                   <button type="button" role="menuitem"
-                    disabled={!canOpenDocumentPreview(selectedReportRow) || reportDocumentPrinting || documentPreviewPrinting}
+                    disabled={selectedReportRow?.__documentStatus === "HISTORICO" || !canOpenDocumentPreview(selectedReportRow) || reportDocumentPrinting || documentPreviewPrinting}
                     onClick={() => {
                       setMoreActionsOpen(false);
                       void printSelectedDocument();
@@ -3954,7 +4003,7 @@ export function SalesReportScreen({
                     </button>
                   )}
                   <button type="button" role="menuitem"
-                    disabled={!session.accessToken || !canOpenDocumentPreview(selectedReportRow) || documentPreviewExporting}
+                    disabled={!session.accessToken || selectedReportRow?.__documentStatus === "HISTORICO" || !canOpenDocumentPreview(selectedReportRow) || documentPreviewExporting}
                     onClick={() => {
                       setMoreActionsOpen(false);
                       if (selectedReportRow) void exportDocumentCopyExcel(selectedReportRow, "report");
@@ -4364,6 +4413,7 @@ export function SalesReportScreen({
                   </thead>
                   <tbody>
                       {filteredRows.map((row, rowIndex) => {
+                        const isMigrated = row.__documentStatus === "HISTORICO";
                         const isCancelledTicket = selectedReport === "salesReport.tickets"
                           && String(row.__documentStatus ?? "").toUpperCase() === "ANULADO";
                         return (
@@ -4371,6 +4421,7 @@ export function SalesReportScreen({
                             key={`${selectedReport}-${row.__documentId || row.__warehouseDocumentId || rowIndex}`}
                             className={[
                               selectedRowIndex === rowIndex ? "selected" : "",
+                              isMigrated ? "report-table-row--migrated" : "",
                               isCancelledTicket ? "report-table-row--cancelled" : ""
                             ].filter(Boolean).join(" ")}
                             title={isCancelledTicket ? t("salesReport.status.ticketCancelled") : undefined}
@@ -4403,7 +4454,12 @@ export function SalesReportScreen({
                                 data-column-key={column.key}
                                 className={REPORT_MONETARY_ATTRIBUTES.has(column.key) ? "report-column-numeric" : undefined}
                               >
-                                {column.key === "status" && isCancelledTicket ? (
+                                {(column.key === "ticket" || column.key === "invoice" || column.key === "deliveryNote") && isMigrated ? <>
+                                  {translateCompositeReportValue(row[column.key] ?? "", t)}
+                                  <span className="migrated-document-badge report-migrated-badge">{migratedLabel(locale)}</span>
+                                </> : column.key === "status" && isMigrated ? (
+                                  <span className="migrated-document-badge">{migratedLabel(locale)}</span>
+                                ) : column.key === "status" && isCancelledTicket ? (
                                   <span className="report-status-badge report-status-badge--cancelled">
                                     {translateCompositeReportValue(row[column.key] ?? "", t)}
                                   </span>
@@ -4472,6 +4528,14 @@ export function SalesReportScreen({
           onClose={() => setActivityDocumentId(null)}
         />
       )}
+
+      {migratedPreviewId && <MigratedDocumentDetailDialog documentId={migratedPreviewId}
+        locale={locale} token={session.accessToken} request={request}
+        onClose={() => setMigratedPreviewId(null)} />}
+
+      {migratedWarehousePreviewId && <MigratedDocumentDetailDialog documentId={migratedWarehousePreviewId}
+        partyKind="supplier" locale={locale} token={session.accessToken} request={request}
+        onClose={() => setMigratedWarehousePreviewId(null)} />}
 
       {documentPreviewRow && (
         <div

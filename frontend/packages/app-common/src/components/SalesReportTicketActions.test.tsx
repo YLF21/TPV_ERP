@@ -52,6 +52,10 @@ function reportRequest(rows = tickets, securityAvailable = true) {
     if (path.startsWith("/document-reports/tickets")) {
       return { items: rows, hasMore: false, nextCursor: null };
     }
+    if (path === "/document-reports/migrated/history-1") {
+      return { document: { id: "history-1", number: "ORIG-7", date: today,
+        partyName: "Cliente anterior", total: "12.10" }, lines: [] };
+    }
     if (/^\/documents\/ticket-\d\/detail$/.test(path)) {
       const index = path.includes("ticket-2") ? 2 : 1;
       return {
@@ -118,6 +122,23 @@ afterEach(() => {
 });
 
 describe("Ticket report document actions", () => {
+  it("opens a migrated ticket only through the read-only detail and blocks document actions", async () => {
+    const historicalRows = [tickets[0], {
+      ...tickets[1], id: "history-1", numero: "ORIG-7", estado: "HISTORICO", lifecycleStatus: "HISTORICO"
+    }];
+    const { row, request } = await mountReport({ rows: historicalRows });
+    expect(row).toHaveTextContent("Migrado");
+    fireEvent.click(row);
+    const menu = openMenu();
+    expect(within(menu).getByRole("menuitem", { name: "Imprimir copia" })).toBeDisabled();
+    fireEvent.keyDown(row, { key: "Enter" });
+    await waitFor(() => expect(request).toHaveBeenCalledWith(
+      "/document-reports/migrated/history-1", { token: "token" }
+    ));
+    expect(request).not.toHaveBeenCalledWith("/documents/history-1/detail", expect.anything());
+    expect(request).not.toHaveBeenCalledWith("/documents/history-1/print-copy", expect.anything());
+  });
+
   it.each([
     ["venta", "es", "Descuento miembro", "Descuento del documento"],
     ["venta", "en", "Member discount", "Document discount"],

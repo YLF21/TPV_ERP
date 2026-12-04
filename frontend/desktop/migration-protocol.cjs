@@ -2,6 +2,7 @@ const { spawn } = require("node:child_process");
 const { randomUUID } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
+const ISO_COUNTRIES = new Set(require("../shared/iso-country-codes.json").split(" "));
 
 const MAX_MESSAGE_BYTES = 32 * 1024 * 1024;
 const MAX_PLAN_BYTES = 16 * 1024 * 1024;
@@ -27,8 +28,16 @@ function validatePlanDocument(value) {
   const plan = value.plan;
   if (!plainObject(plan) || plan.version !== 1 || !/^[a-f0-9]{64}$/i.test(plan.sourceSha256)
       || !Array.isArray(plan.rules) || plan.rules.length > 1000
-      || Object.keys(plan).some((key) => !["version", "sourceSha256", "rules", "sourceOnlyTables", "sourceOnlyParties", "sourceOnlyTypoCustomers", "historyOnlyCustomers", "debtReconciliationEvidence", "partyReviews", "openPriceBootstrap"].includes(key))) {
+      || Object.keys(plan).some((key) => !["version", "sourceSha256", "rules", "sourceOnlyTables", "sourceOnlyParties", "sourceOnlyTypoCustomers", "historyOnlyCustomers", "debtReconciliationEvidence", "partyReviews", "openPriceBootstrap", "conversions"].includes(key))) {
     throw failure("MIGRATION_PLAN_INVALID");
+  }
+  if (plan.conversions !== undefined && plan.conversions !== null) {
+    const conversions = plan.conversions;
+    if (!plainObject(conversions) || Object.keys(conversions).some((key) => key !== "customerDefaultCountry"))
+      throw failure("MIGRATION_PLAN_INVALID");
+    const country = conversions.customerDefaultCountry;
+    if (country !== undefined && country !== null && country !== ""
+        && (typeof country !== "string" || !ISO_COUNTRIES.has(country))) throw failure("MIGRATION_PLAN_INVALID");
   }
   if (plan.openPriceBootstrap !== undefined) {
     const item = plan.openPriceBootstrap;

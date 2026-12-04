@@ -172,6 +172,18 @@ public class WarehouseInputService {
     }
 
     @Transactional(readOnly = true)
+    public List<WarehouseInputView> reportViews(List<UUID> ids) {
+        if (ids.isEmpty()) return List.of();
+        var storeId = organization.currentStore().getId();
+        var values = inputs.findReportDocumentsByIds(storeId, ids);
+        var productIds = values.stream().flatMap(input -> input.getLines().stream())
+                .map(WarehouseInputLine::getProductId).distinct().toList();
+        var productsById = products.findAllByStoreIdAndIdIn(storeId, productIds).stream()
+                .collect(Collectors.toMap(Product::getId, Function.identity()));
+        return values.stream().map(input -> viewOf(input, productsById)).toList();
+    }
+
+    @Transactional(readOnly = true)
     public WarehouseInputView view(UUID id) {
         var input = find(id);
         var productIds = input.getLines().stream().map(WarehouseInputLine::getProductId).distinct().toList();

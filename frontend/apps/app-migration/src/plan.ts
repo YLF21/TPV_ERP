@@ -1,6 +1,15 @@
 import type { MigrationPlan, MigrationRow, MigrationRule, RuleSelection, SavedMigrationPlan } from "./types";
 
 export const emptyPlan = (sourceSha256: string): MigrationPlan => ({ version: 1, sourceSha256, rules: [] });
+
+export function setCustomerDefaultCountry(plan: MigrationPlan, country: string): MigrationPlan {
+  const conversions = { ...plan.conversions };
+  if (country) conversions.customerDefaultCountry = country;
+  else delete conversions.customerDefaultCountry;
+  if (Object.keys(conversions).length) return { ...plan, conversions };
+  const { conversions: _previous, ...rest } = plan;
+  return rest;
+}
 export const sourceOnlyTableNames = ["country", "documentono", "hanzipinyin", "informeespecial", "inventariodocstock", "tablapropiedad"] as const;
 export function setSourceOnlyTable(plan: MigrationPlan, table: string, authorized: boolean): MigrationPlan {
   if (!sourceOnlyTableNames.some((name) => name === table)) throw new Error("PLAN_SOURCE_ONLY_TABLE_INVALID");

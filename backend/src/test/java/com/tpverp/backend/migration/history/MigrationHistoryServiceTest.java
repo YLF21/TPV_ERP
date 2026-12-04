@@ -1,9 +1,11 @@
 package com.tpverp.backend.migration.history;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import com.tpverp.backend.organization.CurrentOrganization;
@@ -69,5 +71,21 @@ class MigrationHistoryServiceTest {
 
     private static MigrationHistoryFilter filter() {
         return new MigrationHistoryFilter(null, null, null, null, null);
+    }
+
+    @Test
+    void reportDetailNeverLoadsRawSourceOrTaxes() {
+        UUID id = UUID.randomUUID();
+        var summary = new MigrationHistoryDocumentSummary(id, MigrationHistoryCategory.COMPRA,
+                "ALB-1", LocalDate.of(2010, 1, 1), "Proveedor", BigDecimal.TEN, false);
+        when(repository.findDocument(storeId, id)).thenReturn(summary);
+        when(repository.findLines(storeId, id)).thenReturn(List.of());
+        var detail = service.reportDocument(id);
+        assertThat(detail.document()).isSameAs(summary);
+        assertThat(detail.source()).isNull();
+        assertThat(detail.taxes()).isNull();
+        verify(repository).findDocument(storeId, id);
+        verify(repository).findLines(storeId, id);
+        verifyNoMoreInteractions(repository);
     }
 }

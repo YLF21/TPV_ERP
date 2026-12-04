@@ -188,7 +188,9 @@ class SalesReportExcelExportServiceTest {
         var ticketReports = mock(TicketReportService.class);
         when(ticketReports.list(any(), any(), any(), any())).thenReturn(new PagedResult<>(List.of(), null, false));
         when(documents.listTickets()).thenReturn(List.of());
-        when(reports.allInvoices(true, false)).thenReturn(List.of());
+        when(reports.listInvoices(org.mockito.ArgumentMatchers.eq(500), org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.eq(true), org.mockito.ArgumentMatchers.eq(false),
+                org.mockito.ArgumentMatchers.isNull(), any())).thenReturn(new PagedResult<>(List.of(), null, false));
         when(reports.allInvoices(false, true)).thenReturn(List.of());
         when(reports.allDeliveryNotes(true, false)).thenReturn(List.of());
         when(reports.allDeliveryNotes(false, true)).thenReturn(List.of());
@@ -265,7 +267,9 @@ class SalesReportExcelExportServiceTest {
         when(invoice.memberBalance()).thenReturn(new BigDecimal("4.85"));
         when(invoice.total()).thenReturn(new BigDecimal("-12.10"));
         when(invoice.payments()).thenReturn(List.of());
-        when(reports.allInvoices(true, false)).thenReturn(List.of(invoice));
+        when(reports.listInvoices(org.mockito.ArgumentMatchers.eq(500), org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.eq(true), org.mockito.ArgumentMatchers.eq(false),
+                org.mockito.ArgumentMatchers.isNull(), any())).thenReturn(new PagedResult<>(List.of(invoice), null, false));
         var service = new SalesReportExcelExportService(
                 mock(DocumentService.class),
                 reports,

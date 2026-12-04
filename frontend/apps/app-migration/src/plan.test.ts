@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { emptyPlan, matchesSource, positiveDecimal, previewBefore, selectionFor, setSourceOnlyTable, validateRule } from "./plan";
+import { emptyPlan, matchesSource, positiveDecimal, previewBefore, selectionFor, setCustomerDefaultCountry, setSourceOnlyTable, validateRule } from "./plan";
 
 describe("migration plan decisions", () => {
+  it("keeps the customer country optional and preserves unrelated plan decisions", () => {
+    const original = { ...emptyPlan("A".repeat(64)), sourceOnlyTables: ["country"] };
+    const selected = setCustomerDefaultCountry(original, "ES");
+    expect(selected).toMatchObject({ sourceOnlyTables: ["country"], conversions: { customerDefaultCountry: "ES" } });
+    expect(setCustomerDefaultCountry(selected, "")).toEqual(original);
+    expect(setCustomerDefaultCountry(emptyPlan("A".repeat(64)), "").conversions).toBeUndefined();
+  });
   it("does not accept a plan or resolutions from another source", () => {
     const hash = "A".repeat(64);
     expect(matchesSource({ format: "MIGRACION_DATOS_PLAN_V1", plan: emptyPlan(hash), resolution: null }, hash)).toBe(true);

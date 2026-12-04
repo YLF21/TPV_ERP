@@ -866,7 +866,7 @@ class CustomerPendingSaleServiceTest {
         checkout.complete(existing.getId(), NOW);
         when(reservations.find(terminalId, request.checkoutId()))
                 .thenReturn(Optional.of(checkout));
-        when(documents.find(existing.getId())).thenReturn(existing);
+        when(documents.findDetailed(existing.getId())).thenReturn(existing);
         var view = org.mockito.Mockito.mock(CustomerReceivableView.class);
         when(views.receivableView(existing, request.date())).thenReturn(view);
 
@@ -890,6 +890,67 @@ class CustomerPendingSaleServiceTest {
         verify(documents, never()).createPendingSale(any(), any(), any(), any());
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "ALBARAN_VENTA,false", "FACTURA_VENTA,false",
+            "ALBARAN_VENTA,true", "FACTURA_VENTA,true"
+    })
+    void completedDocumentCheckoutLoadsDetachedResponseWithoutRepeatingSideEffects(
+            CommercialDocumentType type, boolean fromDraft) {
+        var base = request(List.of(standardPayment(new BigDecimal("100.00"))),
+                new BigDecimal("100.00"));
+        var request = new CustomerPendingSaleController.CreateRequest(
+                base.checkoutId(), base.warehouseId(), type, base.date(),
+                base.customerId(), base.dueDate(), base.globalDiscount(), base.lines(),
+                base.payments(), base.quotedTotal(), null,
+                CustomerPendingSaleController.SalesDocumentCompletionMode.CONFIRM_AND_PAY,
+                null, null, null, Map.of(), fromDraft ? 0L : null);
+        UUID draftId = fromDraft ? UUID.randomUUID() : null;
+        var existing = document(request.quotedTotal());
+        var checkout = CustomerPendingSaleCheckout.reserve(
+                UUID.randomUUID(), request.checkoutId(), terminalId, storeId, userId,
+                CustomerPendingSaleRequestHasher.hash(request, request.quotedTotal(), draftId), NOW);
+        checkout.complete(existing.getId(), NOW);
+        when(reservations.find(terminalId, request.checkoutId()))
+                .thenReturn(Optional.of(checkout));
+        when(documents.findDetailed(existing.getId())).thenReturn(existing);
+
+        var result = fromDraft ? service.completeDraft(draftId, request, authentication)
+                : service.createDocument(request, authentication);
+
+        assertThat(result).isSameAs(existing);
+        verify(documents).findDetailed(existing.getId());
+        verify(documents, never()).find(any());
+        verify(documents, never()).quotePendingSale(any(), any(), any());
+        verify(documents, never()).createPendingSale(any(), any(), any(), any());
+        verify(documents, never()).completePendingSaleDraft(any(), any(), any(), any(), any(), any());
+        verify(reservations, never()).insert(any());
+        verify(reservations, never()).claim(any(), any(), any(), any(), any(), any(), any(), any());
+        verify(reservations, never()).lockOwned(any(), any());
+        verifyNoInteractions(checkouts, terminalOperations, documentMutationAuthorization,
+                authorizationManifests);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void completedReplayRejectsOtherStoreOrUserBeforeLoadingDocument(boolean otherStore) {
+        var request = request(List.of(), new BigDecimal("100.00"));
+        var checkout = CustomerPendingSaleCheckout.reserve(
+                UUID.randomUUID(), request.checkoutId(), terminalId,
+                otherStore ? UUID.randomUUID() : storeId,
+                otherStore ? userId : UUID.randomUUID(),
+                CustomerPendingSaleRequestHasher.hash(request, request.quotedTotal()), NOW);
+        checkout.complete(UUID.randomUUID(), NOW);
+        when(reservations.find(terminalId, request.checkoutId()))
+                .thenReturn(Optional.of(checkout));
+
+        assertThatThrownBy(() -> service.createDocument(request, authentication))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("pending_sale_checkout_scope_mismatch");
+
+        verifyNoInteractions(documents, checkouts, terminalOperations);
+    }
+
     @Test
     void completedWalletCheckoutReplayReturnsBeforeWalletGuardOrMutation() {
         var request = request(List.of(standardPayment(new BigDecimal("100.00"))),
@@ -901,7 +962,7 @@ class CustomerPendingSaleServiceTest {
         checkout.complete(winnerDocument.getId(), NOW);
         when(reservations.find(terminalId, request.checkoutId()))
                 .thenReturn(Optional.of(checkout));
-        when(documents.find(winnerDocument.getId())).thenReturn(winnerDocument);
+        when(documents.findDetailed(winnerDocument.getId())).thenReturn(winnerDocument);
 
         assertThat(service.createDocument(request, authentication))
                 .isSameAs(winnerDocument);
@@ -999,7 +1060,7 @@ class CustomerPendingSaleServiceTest {
                 CustomerPendingSaleRequestHasher.hash(request, request.quotedTotal()), NOW);
         winner.complete(winnerDocument.getId(), NOW);
         when(reservations.findAfterConflict(terminalId, request.checkoutId())).thenReturn(winner);
-        when(documents.find(winnerDocument.getId())).thenReturn(winnerDocument);
+        when(documents.findDetailed(winnerDocument.getId())).thenReturn(winnerDocument);
         var view = org.mockito.Mockito.mock(CustomerReceivableView.class);
         when(views.receivableView(winnerDocument, request.date())).thenReturn(view);
 

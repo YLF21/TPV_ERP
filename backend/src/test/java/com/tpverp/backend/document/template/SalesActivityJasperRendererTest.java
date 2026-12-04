@@ -34,6 +34,19 @@ class SalesActivityJasperRendererTest {
     private static final LocalDate REPORT_DATE = LocalDate.of(2026, 8, 16);
 
     @Test
+    void rendersHistoricalOriginalAmountAndOnlyEligibleGrandTotal() throws Exception {
+        var row = new SalesActivityDocumentRowView(UUID.randomUUID(), REPORT_DATE, null,
+                "", "ORIGINAL-50", null, "", List.of(), SalesActivityDocumentRowView.SalesActivityKind.SALE,
+                DocumentStatus.HISTORICO, new BigDecimal("50.00"), false);
+        var report = renderer().renderDocuments(List.of(row), REPORT_DATE, REPORT_DATE,
+                SalesActivityPrintGrouping.DOCUMENT, DocumentTemplateFormat.A4);
+        try (var pdf = Loader.loadPDF(report.pdf())) {
+            var text = new PDFTextStripper().getText(pdf);
+            assertThat(text).contains("ORIGINAL-50", "HISTORICO", "NO COMPUTABLE", "50.00", "0.00");
+        }
+    }
+
+    @Test
     void rendersDailyAndDocumentReportsInA4AndTicketFormats() throws Exception {
         var renderer = renderer();
         var zeroOperations = new DailyOperationsSupplement(

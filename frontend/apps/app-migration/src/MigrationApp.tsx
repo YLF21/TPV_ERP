@@ -5,6 +5,7 @@ import type { Section as ConflictSection } from "./ConflictEditor";
 import { AddressFieldOmissions } from "./AddressFieldOmissions";
 import { RuleEditor } from "./RuleEditor";
 import { OpenPriceBootstrap } from "./OpenPriceBootstrap";
+import { CustomerDefaultCountry } from "./CustomerDefaultCountry";
 import { RecipePanel } from "./RecipePanel";
 import { ScopePanel } from "./ScopePanel";
 import { SimulationWork } from "./SimulationWork";
@@ -16,7 +17,7 @@ import { ColumnAttributeSelector } from "./ColumnAttributeSelector";
 import { assignColumn } from "./columnMapping";
 import { hasLegacyVoucherChoices, rebaseResolution } from "./rebaseResolution";
 import { extractOperationErrorCode, messages, migrationExclusionMessage, operationErrorMessage } from "./i18n";
-import { displayValue, emptyPlan, matchesSource, previewBefore, setSourceOnlyTable, sourceFieldForTarget } from "./plan";
+import { displayValue, emptyPlan, matchesSource, previewBefore, setCustomerDefaultCountry, setSourceOnlyTable, sourceFieldForTarget } from "./plan";
 import type { IssueLocation, Locale, MigrationPlan, MigrationResolution, MigrationSource, RowsPage, Simulation, SourceTable } from "./types";
 
 type Section = "data" | "rules" | "conflicts" | "simulation" | "destination";
@@ -308,6 +309,9 @@ export function MigrationApp() {
           </section>}
           {section === "rules" && table?.status === "EXCLUDED" && <section className="panel exclusion-notice"><strong>{t.excluded}</strong><p>{migrationExclusionMessage(locale, table.exclusionReason)}</p></section>}
           {section === "rules" && plan && <RecipePanel key={source.sessionId} source={source} plan={plan} locale={locale} disabled={busy || editsLocked} run={run} onApply={p=>{setPlan(p);changed();}}/>}
+          {section === "rules" && table?.name === "cliente" && table.status !== "EXCLUDED" && plan &&
+            <CustomerDefaultCountry locale={locale} plan={plan} disabled={busy || editsLocked}
+              onChange={country => { setPlan(setCustomerDefaultCountry(plan, country)); changed(); }} />}
           {section === "rules" && table?.name === "articulo" && table.status !== "EXCLUDED" && plan &&
             <OpenPriceBootstrap locale={locale} row={activeRow ?? null} plan={plan} disabled={busy || editsLocked || rowsBusy} onChange={p=>{setPlan(p);changed();}} />}
           {section === "rules" && table?.status !== "EXCLUDED" && table && plan && <RuleEditor locale={locale} table={table} selected={selected} query={query} filters={filters} filteredCount={rowsBusy ? undefined : rowsPage?.total} sourceRowId={rowLookup} rules={plan.rules} disabled={busy || editsLocked || rowsBusy}
@@ -331,6 +335,8 @@ export function MigrationApp() {
                 <div><dt>{t.blockedRows}</dt><dd>{simulation.counts.blocked.toLocaleString(locale)}</dd></div>
                 <div><dt>{t.validationBlocking}</dt><dd>{(simulation.validationBlocking ?? 0).toLocaleString(locale)}</dd></div>
                 <div><dt>{t.pendingResolutions}</dt><dd>{(simulation.pendingResolutions ?? 0).toLocaleString(locale)}</dd></div>
+                {plan?.conversions?.customerDefaultCountry && simulation.conversionImpacts?.customerDefaultCountry?.country === plan.conversions.customerDefaultCountry &&
+                  <div><dt>{t.customerDefaultCountryImpact}</dt><dd>{simulation.conversionImpacts.customerDefaultCountry.customers.toLocaleString(locale)}</dd></div>}
                 <div><dt>{t.warnings}</dt><dd>{simulation.counts.warnings.toLocaleString(locale)}</dd></div><div><dt>{t.loyalty}</dt><dd>{simulation.loyaltyTotal} EUR</dd></div></dl>
               {simulation.sourceOnlyParties?.status === "SOLO_ORIGEN" && <div role="note" className="source-only-authorization">
                 <strong>{w(locale,"sourceOnlyPartiesSimulated")}</strong>

@@ -52,6 +52,9 @@ public class SalesActivityJasperRenderer {
         var root = baseModel("RESUMEN DE VENTAS DIARIAS", DATE.format(summary.date()),
                 summary.netSalesTotal());
         var lines = root.putArray("lines");
+        if (summary.migratedSales() != null) {
+            line(lines, "DETAIL", "Ventas migradas (sin desglose de cobro)", money(summary.migratedSales().total()));
+        }
         if (format == DocumentTemplateFormat.TICKET_80) {
             appendTicketSummary(lines, summary.netSalesTotal(),
                     summary.paymentMethods(), summary.counts());
@@ -100,7 +103,7 @@ public class SalesActivityJasperRenderer {
             throw new IllegalArgumentException(
                     "DAY requiere renderDailyDocuments con agregados del repositorio");
         }
-        var total = rows.stream().map(SalesActivityDocumentRowView::total)
+        var total = rows.stream().map(SalesActivityDocumentRowView::aggregateTotal)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         var period = from.equals(to) ? DATE.format(from)
                 : DATE.format(from) + " - " + DATE.format(to);
@@ -282,6 +285,12 @@ public class SalesActivityJasperRenderer {
     }
 
     private static String displayStatus(SalesActivityDocumentRowView row) {
+        if (row.status() == com.tpverp.backend.document.DocumentStatus.HISTORICO) {
+            return "HISTORICO" + (row.kind() == SalesActivityDocumentRowView.SalesActivityKind.CANCELLED
+                    ? " - ANULADO" : row.kind() == SalesActivityDocumentRowView.SalesActivityKind.RETURN
+                    ? " - DEVOLUCION" : "")
+                    + (row.includedInAggregates() ? "" : " - NO COMPUTABLE");
+        }
         return switch (row.kind()) {
             case SALE -> row.status().name();
             case RETURN -> "DEVOLUCION";

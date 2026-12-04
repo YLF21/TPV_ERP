@@ -6,5 +6,6 @@ public enum DocumentStatus {
     ANULADO,
     PENDIENTE,
     PARCIAL,
-    PAGADO
+    PAGADO,
+    HISTORICO
 }

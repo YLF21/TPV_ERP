@@ -24,6 +24,7 @@ public final class DesktopMigrationTransform {
     public void validatePlan(JsonNode plan, String sourceHash, Map<String, List<String>> schema) {
         require(plan != null && plan.isObject() && plan.path("version").asInt() == 1, "PLAN_VERSION_INVALID");
         require(sourceHash.equalsIgnoreCase(plan.path("sourceSha256").asText()), "PLAN_SOURCE_MISMATCH");
+        DesktopCustomerCountryConversion.read(plan);
         DesktopOpenPriceBootstrap.validateShape(plan);
         DesktopSourceOnlyTables.read(plan);
         DesktopPartyOmissions.read(plan);
