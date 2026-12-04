@@ -7,6 +7,7 @@ import {
 } from "react";
 import { Eye, FilePdf, FileXls, PencilSimple, Plus, Trash } from "@phosphor-icons/react";
 import { previewExport } from "../export/previewExport";
+import { MigratedReportExportDialog } from "./MigratedReportExportDialog";
 import { useTableArrowRepeat } from "./useTableArrowRepeat";
 import { useTableInitialFocus } from "./useTableInitialFocus";
 import { ensureTableRowVisible } from "./ensureTableRowVisible";
@@ -384,6 +385,8 @@ export function WarehouseOperationsPanel({
     dateReport, token, warehouseDesktopActions && resolvedPermissions.read
   );
   const [exportBusy, setExportBusy] = useState(false);
+  const [migratedExportOpen, setMigratedExportOpen] = useState(false);
+  const migratedExportReturnFocus = useRef<HTMLButtonElement | null>(null);
   const [selectedId, setSelectedId] = useState("");
   const [dialogOpen, setDialogOpen] = useState(createOnMount);
   const [dialogDocument, setDialogDocument] = useState<WarehouseOperationView | null>(null);
@@ -528,6 +531,13 @@ export function WarehouseOperationsPanel({
       await previewExport({ blob: file, fileName, locale, formattedWorkbook: format === "xlsx" });
     } catch (cause) { setError(warehouseOperationsErrorMessage(cause, t("warehouse.report.exportError"))); }
     finally { setExportBusy(false); }
+  }
+  async function previewMigratedExport(blob: Blob) {
+    setMigratedExportOpen(false);
+    try {
+      const result = await previewExport({ blob, fileName: "migracion-datos.xlsx", locale, formattedWorkbook: true });
+      if (result.downloaded) setNotice(t("migratedReportExport.success"));
+    } catch { setError(t("migratedReportExport.error")); }
   }
   const selectedDocument = documents.find((document) => document.id === selectedId) ?? null;
   const selectedCanOpen = Boolean(
@@ -785,7 +795,7 @@ export function WarehouseOperationsPanel({
     }
   }
 
-  useWarehouseListShortcuts(panelRef, warehouseDesktopActions, dialogOpen);
+  useWarehouseListShortcuts(panelRef, warehouseDesktopActions, dialogOpen || migratedExportOpen);
   const headingWithCreate = warehouseDesktopActions && heading;
   const createAction = resolvedPermissions.create && <button type="button"
     className={warehouseDesktopActions ? "primary gestion-warehouse-action--create gestion-warehouse-command" : undefined}
@@ -823,6 +833,14 @@ export function WarehouseOperationsPanel({
     ["ADMIN", "GESTION_VENTAS", "GESTION_PRODUCTO", "GESTION_ALMACEN", "GESTION_CUENTAS"].includes(value))
     && (purchasePeriodFilter || mode === "output" || !documentType || documentType === "ENTRADA_ALMACEN")
     && <>{excelAction}{pdfAction}</>;
+  const migratedExportAction = purchasePeriodFilter && session?.permissions.some((value) =>
+    ["ADMIN", "GESTION_PRODUCTO", "GESTION_ALMACEN", "GESTION_CUENTAS"].includes(value))
+    && <button type="button" disabled={!token || exportBusy} onClick={(event) => {
+      migratedExportReturnFocus.current = event.currentTarget;
+      setMigratedExportOpen(true);
+    }}>
+      <FileXls size={16} aria-hidden="true" />{t("migratedReportExport.action")}
+    </button>;
   const statusField = <div className="stock-history-filter-field gestion-warehouse-status-filter" data-filter-active={statusFilter.length > 0}>
     <span>{labels.status}</span>
     <ErpListSelect aria-label={labels.status} values={statusFilter}
@@ -852,6 +870,7 @@ export function WarehouseOperationsPanel({
     {resolvedPermissions.delete && <button type="button" className="gestion-warehouse-action--delete" disabled={!selectedCanDelete || deleting}
       onClick={() => void deleteSelectedDocument()}><Trash size={16} aria-hidden="true" />{deleting ? labels.deleting : labels.delete}</button>}
     {exportActions}
+    {migratedExportAction}
   </>;
 
   return (
@@ -861,7 +880,7 @@ export function WarehouseOperationsPanel({
       className={`stock-sales-history-panel${app !== "pda" ? " warehouse-operations-panel--classic" : ""}${warehouseDesktopActions ? " gestion-warehouse-documents" : ""}`}
       aria-label={labels.title}
       onKeyDown={(event) => {
-        if (event.defaultPrevented || event.key !== "Escape" || dialogOpen) {
+        if (event.defaultPrevented || event.key !== "Escape" || dialogOpen || migratedExportOpen) {
           return;
         }
         event.preventDefault();
@@ -945,6 +964,7 @@ export function WarehouseOperationsPanel({
             </button>
           )}
           {exportActions}
+          {migratedExportAction}
         </div>
       </div>}
 
@@ -1068,6 +1088,9 @@ export function WarehouseOperationsPanel({
         onSaved={handleSaved}
         onConfirmed={handleConfirmed}
       />
+      {migratedExportOpen && token && <MigratedReportExportDialog category="COMPRA" locale={locale} token={token}
+        onClose={() => setMigratedExportOpen(false)} onReady={(blob) => void previewMigratedExport(blob)}
+        returnFocusTo={migratedExportReturnFocus.current} />}
     </section>
   );
 }

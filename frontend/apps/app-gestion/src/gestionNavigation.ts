@@ -19,7 +19,6 @@ import {
   FileArrowDown,
   FileArrowUp,
   FilePlus,
-  FileText,
   Gauge,
   GearSix,
   IdentificationBadge,
@@ -133,13 +132,6 @@ export const gestionNavigationGroups: GestionNavigationGroup[] = [
     ],
   },
   {
-    key: "migrated-history",
-    labelKey: "migrationHistory.eyebrow",
-    icon: FileText,
-    direct: true,
-    destinations: [destination("migrationHistory", "migrationHistory.eyebrow", FileText)],
-  },
-  {
     key: "products",
     labelKey: "gestion.navigation.group.products",
     icon: Package,
@@ -226,7 +218,3 @@ export const gestionNavigationDestinationCount = gestionNavigationGroups
   .reduce((count, group) => count + group.destinations.length, 0);
 
 export const gestionNavigationGroupCount = gestionNavigationGroups.length;
-
-export function findGestionNavigationDestination(key: string) {
-  return gestionNavigationGroups.flatMap((group) => group.destinations).find((item) => item.key === key);
-}

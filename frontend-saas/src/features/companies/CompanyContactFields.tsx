@@ -43,7 +43,7 @@ export function CompanyContactFields({ value, onChange, disabled, readOnly = fal
     if (!owner) return;
     onChange({ ...value, ...ownerContact(owner) });
     const missing = !owner.phone?.trim() ? "tel" : !owner.email?.trim() ? "email" : null;
-    if (missing) requestAnimationFrame(() => contactFields.current?.querySelector<HTMLInputElement>(`input[type="${missing}"]`)?.focus());
+    if (missing) contactFields.current?.querySelector<HTMLInputElement>(`input[type="${missing}"]`)?.focus();
   }
   function removeOwner(index: number) {
     if (contactOwnerIndex !== null) setContactOwnerIndex(current => current === index ? null : current !== null && current > index ? current - 1 : current);

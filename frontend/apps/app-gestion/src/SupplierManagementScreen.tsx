@@ -21,6 +21,7 @@ import {
 } from "../../../packages/app-common/src";
 import type {
   LocaleCode,
+  TerminalContext,
   RetirementResult,
   TableColumnDefinition,
   UserSession
@@ -38,6 +39,7 @@ import { GestionModuleHeading } from "./GestionModuleHeading";
 type SupplierManagementScreenProps = {
   locale: LocaleCode;
   session: UserSession;
+  terminalContext?: TerminalContext;
 };
 
 type SupplierLinkView = {
@@ -123,7 +125,7 @@ function supplierSearchPath(query: string) {
   return `/suppliers/management/page?${parameters.toString()}`;
 }
 
-export function SupplierManagementScreen({ locale, session }: SupplierManagementScreenProps) {
+export function SupplierManagementScreen({ locale, session, terminalContext }: SupplierManagementScreenProps) {
   const t = useMemo(() => createTranslator(locale), [locale]);
   const [tab, setTab] = useState<"suppliers" | "representatives">("suppliers");
 
@@ -146,7 +148,7 @@ export function SupplierManagementScreen({ locale, session }: SupplierManagement
 
       <div role="tabpanel" className={tab === "suppliers" ? "supplier-directory-tab" : undefined}>
         {tab === "suppliers"
-          ? <PartyDirectoryPanel app="gestion" kind="suppliers" locale={locale} session={session} allowSafeRetirement headerExtra={tabs} />
+          ? <PartyDirectoryPanel app="gestion" kind="suppliers" locale={locale} session={session} terminalContext={terminalContext} allowSafeRetirement headerExtra={tabs} />
           : <SalesRepresentativeManagementPanel locale={locale} session={session} headerExtra={tabs} />}
       </div>
     </section>

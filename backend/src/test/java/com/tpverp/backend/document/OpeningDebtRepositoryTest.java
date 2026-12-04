@@ -12,6 +12,20 @@ import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 class OpeningDebtRepositoryTest {
+    @Test void partyFilterIsBoundBeforePaginationForBothDebtTypes() {
+        for (boolean supplier : new boolean[] {false, true}) {
+            JdbcTemplate jdbc = mock(JdbcTemplate.class);
+            UUID store = UUID.randomUUID(), company = UUID.randomUUID(), party = UUID.randomUUID();
+            new OpeningDebtRepository(jdbc).list(store, company, supplier, party, 30, 10);
+            var query = mockingDetails(jdbc).getInvocations().iterator().next();
+            String sql = query.getArgument(0);
+            assertThat(sql).contains("d.tienda_id=? and t.empresa_id=? and d.tipo=?")
+                    .contains("and (cast(? as uuid) is null or " + (supplier ? "d.proveedor_id" : "d.cliente_id")
+                            + " = ?) order by d.fecha,d.id limit ? offset ?");
+            assertThat(query.getArguments()).containsSubsequence(store, company,
+                    supplier ? "APERTURA_DEUDA_PROVEEDOR" : "APERTURA_DEUDA_CLIENTE", party, party, 10, 30);
+        }
+    }
     @Test void customerCashIsAnInflow() {
         for (boolean supplier : new boolean[] {false}) {
             JdbcTemplate jdbc = mock(JdbcTemplate.class);

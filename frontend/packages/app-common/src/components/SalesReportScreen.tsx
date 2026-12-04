@@ -51,6 +51,8 @@ import { ScreenContextFooter } from "./ScreenContextFooter";
 import { TableLayoutHeaderCell } from "./TableLayoutHeaderCell";
 import { SalesActivityPanel } from "./SalesActivityPanel";
 import { MigratedDocumentDetailDialog, migratedLabel } from "./MigratedDocumentDetailDialog";
+import { MigratedReportExportDialog } from "./MigratedReportExportDialog";
+import type { MigratedReportCategory } from "./migratedReportExportApi";
 import { ReportDateRangeFilter, isValidReportDate, reportDateRangeLabel, type ReportDateRange } from "./ReportDateRangeFilter";
 import { visibleTableColumns } from "./tableLayoutPreferences";
 import type { TableColumnDefinition, TableLayout } from "./tableLayoutPreferences";
@@ -62,6 +64,7 @@ import {
   allReports,
   isPurchaseDocumentReport,
   outputReports,
+  salesReportAccess,
   visibleSalesReports
 } from "./salesReportAccess";
 export { isPurchaseDocumentReport, salesReportAccess, visibleSalesReports } from "./salesReportAccess";
@@ -2065,6 +2068,8 @@ export function SalesReportScreen({
   const [reportExportBusy, setReportExportBusy] = useState(false);
   const [reportExportProgress, setReportExportProgress] = useState(0);
   const [reportNotice, setReportNotice] = useState<ReportNotice | null>(null);
+  const [migratedExportOpen, setMigratedExportOpen] = useState(false);
+  const migratedExportReturnFocus = useRef<HTMLElement | null>(null);
   const reportExportResetTimer = useRef<number | null>(null);
   const reportMounted = useRef(false);
   const [filterOpen, setFilterOpen] = useState(false);
@@ -2145,6 +2150,10 @@ export function SalesReportScreen({
   const sample = reports[selectedReport] ?? reportSamples["salesReport.dailySales"];
   const isDailySalesReport = selectedReport === "salesReport.dailySales";
   const isSalesDocumentsReport = selectedReport === "salesReport.salesDocuments";
+  const migratedExportCategory: MigratedReportCategory | null = app !== "gestion" ? null
+    : isPurchaseDocumentReport(selectedReport) && salesReportAccess(session).purchases ? "COMPRA"
+      : ["salesReport.salesDocuments", "salesReport.tickets", "salesReport.deliveryNotes", "salesReport.invoices"].includes(selectedReport)
+        && salesReportAccess(session).sales ? "VENTA" : null;
   const isCommercialDocumentReport = selectedReport === "salesReport.invoices" || selectedReport === "salesReport.deliveryNotes";
   const usesInlineDocumentFilters = app !== "pda" && (selectedReport === "salesReport.tickets" || isCommercialDocumentReport);
   const periodSummaryInDateFilter = app !== "pda";
@@ -3063,6 +3072,18 @@ export function SalesReportScreen({
       });
     } finally {
       finishReportExport();
+    }
+  }
+
+  async function previewMigratedExport(blob: Blob) {
+    setMigratedExportOpen(false);
+    try {
+      const result = await previewExport({ blob, fileName: "migracion-datos.xlsx", locale, formattedWorkbook: true });
+      if (reportMounted.current && result.downloaded) {
+        setReportNotice({ kind: "success", message: t("migratedReportExport.success") });
+      }
+    } catch {
+      if (reportMounted.current) setReportNotice({ kind: "error", message: t("migratedReportExport.error") });
     }
   }
 
@@ -4089,6 +4110,14 @@ export function SalesReportScreen({
                   {t(selectedIsRectificationDraft ? "rectification.continue" : "rectification.open")}
                 </button>
               )}
+              {migratedExportCategory && <button type="button" role="menuitem" disabled={!session.accessToken}
+                onClick={() => {
+                  migratedExportReturnFocus.current = moreActionsRef.current?.querySelector("button") ?? null;
+                  setMoreActionsOpen(false);
+                  setMigratedExportOpen(true);
+                }}>
+                {t("migratedReportExport.action")}
+              </button>}
               </div>
             )}
           </div>
@@ -4147,6 +4176,10 @@ export function SalesReportScreen({
           <button type="button" aria-label={t("common.close")} onClick={() => setReportNotice(null)}>×</button>
         </div>
       )}
+      {migratedExportOpen && migratedExportCategory && session.accessToken &&
+        <MigratedReportExportDialog category={migratedExportCategory} locale={locale} token={session.accessToken}
+          onClose={() => setMigratedExportOpen(false)} onReady={(blob) => void previewMigratedExport(blob)}
+          returnFocusTo={migratedExportReturnFocus.current} />}
       {!embedded && <TopDateTime locale={locale} />}
       {!embedded && <div ref={userMenuRef} style={{ display: "contents" }}>
         <button
@@ -4297,6 +4330,10 @@ export function SalesReportScreen({
               token={session.accessToken}
               terminalContext={terminalContext}
               request={request}
+              onOpenMigratedExport={migratedExportCategory === "VENTA" ? (trigger) => {
+                migratedExportReturnFocus.current = trigger;
+                setMigratedExportOpen(true);
+              } : undefined}
             />
           ) : (
             <div className="report-data">

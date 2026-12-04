@@ -159,12 +159,6 @@ const CashCurrentBalancesScreen = lazy(() =>
   }))
 );
 
-const MigrationHistoryScreen = lazy(() =>
-  import("./MigrationHistoryScreen").then(({ MigrationHistoryScreen }) => ({
-    default: MigrationHistoryScreen
-  }))
-);
-
 const DocumentTemplateSettingsScreen = lazy(() =>
   import("./DocumentTemplateSettingsScreen").then(({ DocumentTemplateSettingsScreen }) => ({
     default: DocumentTemplateSettingsScreen
@@ -195,7 +189,7 @@ const LicenseSaasManagementScreen = lazy(() =>
   }))
 );
 
-type GestionModule = "dashboard" | "verifactu" | "controlAlerts" | "cashClosures" | "cashCurrentBalances" | "migrationHistory" | "promotions" | "sales" | "vouchers" | "stock" | "users" | "roles" | "terminals" | "backups" | "serverTransfer" | "paymentMethods" | "taxes" | "salesOperationSecurity" | "memberLoyaltySettings" | "mailCommunications" | "memberCategories" | "internalEan" | "documentTemplates" | "documentPrintSettings" | "voucherSettings" | "licenses" | "families" | "productManagement" | "customerManagement" | "supplierManagement";
+type GestionModule = "dashboard" | "verifactu" | "controlAlerts" | "cashClosures" | "cashCurrentBalances" | "promotions" | "sales" | "vouchers" | "stock" | "users" | "roles" | "terminals" | "backups" | "serverTransfer" | "paymentMethods" | "taxes" | "salesOperationSecurity" | "memberLoyaltySettings" | "mailCommunications" | "memberCategories" | "internalEan" | "documentTemplates" | "documentPrintSettings" | "voucherSettings" | "licenses" | "families" | "productManagement" | "customerManagement" | "supplierManagement";
 type StockSelection = {
   key: string;
   view?: StockViewKey;
@@ -322,7 +316,6 @@ function AppContent({ locale, setLocale, recoveryEpoch, newInstallation, onNewIn
         onOpenControlAlerts={() => setModule("controlAlerts")}
         onOpenCashClosures={() => setModule("cashClosures")}
         onOpenCashCurrentBalances={() => setModule("cashCurrentBalances")}
-        onOpenMigrationHistory={() => setModule("migrationHistory")}
         onOpenSales={(report) => {
           setSalesReport(report);
           setModule("sales");
@@ -373,7 +366,6 @@ function GestionScreen({
   onOpenControlAlerts,
   onOpenCashClosures,
   onOpenCashCurrentBalances,
-  onOpenMigrationHistory,
   onOpenSales,
   onOpenVouchers,
   onOpenPromotions,
@@ -413,7 +405,6 @@ function GestionScreen({
   onOpenControlAlerts: () => void;
   onOpenCashClosures: () => void;
   onOpenCashCurrentBalances: () => void;
-  onOpenMigrationHistory: () => void;
   onOpenSales: (report: string) => void;
   onOpenVouchers: () => void;
   onOpenPromotions: () => void;
@@ -463,7 +454,6 @@ function GestionScreen({
     || ((module === "paymentMethods" || module === "salesOperationSecurity" || module === "memberLoyaltySettings" || module === "mailCommunications" || module === "memberCategories" || module === "internalEan" || module === "documentPrintSettings" || module === "voucherSettings")
       && !canConfigurePaymentMethods)
     || (module === "taxes" && !canManageTaxesForSession)
-    || (module === "migrationHistory" && !modules.includes("gestion.migrationHistory"))
     || (module === "licenses" && !canReadLicenses)
     || (module === "backups" && !canManageBackups)
     || (module === "serverTransfer" && !canTransferServer)
@@ -618,9 +608,6 @@ function GestionScreen({
           label: t("gestion.cash.navigation"),
           children: cashChildren
         }]
-      : []),
-    ...(modules.includes("gestion.migrationHistory")
-      ? [{ key: "migrationHistory", label: t("migrationHistory.navigation"), onOpen: onOpenMigrationHistory }]
       : []),
     ...(modules.includes("gestion.sales")
       ? [{
@@ -813,8 +800,6 @@ function GestionScreen({
     content = <CashClosuresScreen session={session} t={t} locale={locale} />;
   } else if (effectiveModule === "cashCurrentBalances" && modules.includes("gestion.cashCurrentBalances")) {
     content = <CashCurrentBalancesScreen session={session} t={t} />;
-  } else if (effectiveModule === "migrationHistory" && modules.includes("gestion.migrationHistory")) {
-    content = <MigrationHistoryScreen locale={locale} session={session} terminalContext={terminalContext} t={t} />;
   } else if (effectiveModule === "sales" && reports.includes(salesReport)) {
     content = (
       <SalesReportScreen
@@ -972,7 +957,7 @@ function GestionScreen({
       />
     );
   } else if (effectiveModule === "supplierManagement" && canConfigurePaymentMethods) {
-    content = <SupplierManagement session={session} locale={locale} />;
+    content = <SupplierManagement session={session} locale={locale} terminalContext={terminalContext} />;
   } else {
     content = (
       <GestionDashboard

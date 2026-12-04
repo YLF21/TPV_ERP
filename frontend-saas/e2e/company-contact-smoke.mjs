@@ -164,6 +164,7 @@ try {
   assert.equal(await contact.email.evaluate(input => !input.required && !input.validity.customError), true,
     "Independent contact must release both the required and custom missing-owner validity constraints");
   await contact.selector.selectOption("1");
+  assert.equal(await contact.phone.evaluate(input => document.activeElement === input), true, "Selecting an owner missing a phone focuses its field immediately");
   await contact.phone.fill("+34 600 222 333");
   await contact.email.fill("Beatriz.Completed+Contact@example.invalid");
   const ownerTwo = owners.getByRole("group", { name: "Propietario 2", exact: true });

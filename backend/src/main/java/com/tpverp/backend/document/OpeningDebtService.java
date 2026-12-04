@@ -62,13 +62,23 @@ public class OpeningDebtService {
 
     @Transactional(readOnly = true)
     public List<OpeningDebtRepository.Debt> list(boolean supplier, int offset, int limit, Authentication auth) {
+        return list(supplier, null, offset, limit, auth);
+    }
+
+    @Transactional(readOnly = true)
+    public List<OpeningDebtRepository.Debt> list(boolean supplier, UUID partyId, int offset, int limit, Authentication auth) {
         authorize(auth, supplier, false);
         if (offset < 0 || limit < 1 || limit > 100) throw new IllegalArgumentException("DEBT_PAGE_INVALID");
-        return debts.list(organization.currentStore().getId(), organization.currentCompany().getId(), supplier, offset, limit);
+        return debts.list(organization.currentStore().getId(), organization.currentCompany().getId(), supplier, partyId, offset, limit);
     }
 
     @Transactional
     public PaymentResult pay(boolean supplier, UUID documentId, PaymentRequest input, Authentication auth) {
+        return pay(supplier, documentId, null, input, auth);
+    }
+
+    @Transactional
+    public PaymentResult pay(boolean supplier, UUID documentId, UUID partyId, PaymentRequest input, Authentication auth) {
         authorize(auth, supplier, true);
         PaymentRequest request = validated(input);
         UUID store = organization.currentStore().getId(), company = organization.currentCompany().getId();
@@ -76,6 +86,9 @@ public class OpeningDebtService {
         debts.lockRequest(request.requestId());
         var debt = debts.lockDebt(documentId, store, company, supplier)
                 .orElseThrow(() -> new IllegalArgumentException("DEBT_NOT_FOUND"));
+        // Validate the card context even for idempotent retries, before returning debt or payment data.
+        if (partyId != null && !partyId.equals(debt.partyId()))
+            throw new IllegalArgumentException("DEBT_NOT_FOUND");
         var previous = debts.payment(request.requestId());
         if (previous.isPresent()) {
             var payment = previous.orElseThrow();
