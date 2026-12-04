@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
 
-import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { apiRequest } from "../api/client";
+import { createTranslator } from "../i18n/LocalizedMessages";
 import { tableLayoutStorageKey, writeStoredTableLayout } from "./tableLayoutPreferences";
 import {
   WarehouseOperationsPanel,
@@ -86,6 +88,18 @@ describe("WarehouseOperationsPanel", () => {
     cleanup();
     vi.useRealTimers();
     localStorage.clear();
+  });
+
+  it("opens the purchase history export independently of the operational Excel", () => {
+    apiRequestMock.mockResolvedValue({ items: [], nextCursor: null, hasMore: false });
+    const translate = createTranslator("es");
+    render(<WarehouseOperationsPanel mode="input" documentType="FACTURA_ENTRADA" app="gestion"
+      token="token" session={{ username: "almacen", displayName: "Almacén", permissions: ["GESTION_ALMACEN"], accessToken: "token" }}
+      products={products} warehouses={warehouses} customers={customers} suppliers={suppliers} t={translate} />);
+    expect(screen.getByRole("button", { name: "Excel" }).getAttribute("aria-keyshortcuts")).toBe("F6");
+    fireEvent.click(screen.getByRole("button", { name: translate("migratedReportExport.action") }));
+    expect(screen.getByRole("dialog", { name: translate("migratedReportExport.title") })).toBeInTheDocument();
+    expect(screen.getByText(translate("migratedReportExport.scopePurchases"))).toBeInTheDocument();
   });
 
   it("moves one document per held-arrow tick without opening or saving it", async () => {

@@ -26,13 +26,15 @@ public class OpeningDebtController {
     @GetMapping("/{partyType}")
     public List<OpeningDebtRepository.Debt> list(@PathVariable String partyType,
             @RequestParam(defaultValue = "0") int offset, @RequestParam(defaultValue = "50") int limit,
+            @RequestParam(required = false) UUID partyId,
             Authentication authentication) {
-        return service.list(supplier(partyType), offset, limit, authentication);
+        return service.list(supplier(partyType), partyId, offset, limit, authentication);
     }
     @PostMapping("/{partyType}/{documentId}/payments")
     public OpeningDebtService.PaymentResult pay(@PathVariable String partyType, @PathVariable UUID documentId,
+            @RequestParam(required = false) UUID partyId,
             @RequestBody OpeningDebtService.PaymentRequest request, Authentication authentication) {
-        return service.pay(supplier(partyType), documentId, request, authentication);
+        return service.pay(supplier(partyType), documentId, partyId, request, authentication);
     }
     private static boolean supplier(String type) {
         return switch (type) {

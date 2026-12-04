@@ -4,6 +4,7 @@ import { FilePdf, FileXls, Printer } from "@phosphor-icons/react";
 import { apiRequest } from "../api/client";
 import { apiBaseUrl } from "../api/runtime";
 import { previewExport } from "../export/previewExport";
+import { createTranslator } from "../i18n/LocalizedMessages";
 import { getHardwareBridge, type HardwareConfig } from "../hardware/hardware";
 import {
   createSalesActivityTranslator,
@@ -127,6 +128,7 @@ type Props = {
   token?: string;
   terminalContext: TerminalContext;
   request?: Request;
+  onOpenMigratedExport?: (trigger: HTMLButtonElement) => void;
 };
 
 type PrintFormat = "A4" | "TICKET_80";
@@ -217,9 +219,11 @@ export function SalesActivityPanel({
   username,
   token,
   terminalContext,
-  request = apiRequest
+  request = apiRequest,
+  onOpenMigratedExport
 }: Props) {
   const t = createSalesActivityTranslator(locale);
+  const reportT = createTranslator(locale);
   const rangeLabel = (value: DateRange) => reportDateRangeLabel(value, locale);
   const [today, setToday] = useState("");
   const [dailyDate, setDailyDate] = useState("");
@@ -684,6 +688,11 @@ export function SalesActivityPanel({
         <button type="button" aria-keyshortcuts="F7" title="F7" onClick={() => void exportPdf()} disabled={busy || !outputReady}>
           <span><FilePdf size={16} weight="bold" aria-hidden="true" focusable="false" />{t("pdf")}</span><kbd aria-hidden="true">F7</kbd>
         </button>
+        {app === "gestion" && mode === "documents" && onOpenMigratedExport &&
+          <button type="button" className="sales-activity-migrated-export" disabled={!token}
+            onClick={(event) => onOpenMigratedExport(event.currentTarget)}>
+            <span><FileXls size={16} weight="bold" aria-hidden="true" focusable="false" />{reportT("migratedReportExport.action")}</span>
+          </button>}
       </div>
     </div>;
   }

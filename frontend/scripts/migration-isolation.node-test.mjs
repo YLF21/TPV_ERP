@@ -25,8 +25,7 @@ test("user packages reject migration entrypoints, engine and UI, not historical 
   }
   assert.doesNotThrow(() => isolation.assertConsumerPackagePaths([
     "desktop/preload.cjs", "desktop/main-gestion.cjs", "apps/app-gestion/dist/index.html",
-    "apps/app-gestion/dist/assets/MigrationHistoryScreen-123.js",
-    "apps/app-gestion/dist/assets/OpeningDebtsPanel-123.js"
+    "apps/app-gestion/dist/assets/MigratedDocumentDetailDialog-123.js"
   ], "Gestión"));
 });
 
@@ -112,7 +111,7 @@ for (const app of ["venta", "gestion"]) {
       for (const relative of [...technicianFiles, "desktop/main.cjs", "desktop/preload.cjs",
         "desktop/main-venta.cjs", "desktop/main-gestion.cjs", "desktop/normal.test.cjs"]) write(relative, "fixture");
       write(`apps/app-${app}/dist/index.html`, "fixture");
-      write(`apps/app-${app}/dist/assets/MigrationHistoryScreen-123.js`, "fixture");
+      write(`apps/app-${app}/dist/assets/SalesReportScreen-123.js`, "fixture");
       write("branding/app-venta.ico", "fixture business icon");
       write("branding/app-gestion.ico", "fixture business icon");
       write("apps/app-migration/dist/index.html", "technician only");
@@ -125,7 +124,7 @@ for (const app of ["venta", "gestion"]) {
       for (const relative of technicianFiles) assert.equal(fs.existsSync(path.join(staged, relative)), false);
       assert.ok(fs.existsSync(path.join(staged, `desktop/main-${app}.cjs`)));
       assert.ok(fs.existsSync(path.join(staged, "desktop/preload.cjs")));
-      assert.ok(fs.existsSync(path.join(staged, `apps/app-${app}/dist/assets/MigrationHistoryScreen-123.js`)));
+      assert.ok(fs.existsSync(path.join(staged, `apps/app-${app}/dist/assets/SalesReportScreen-123.js`)));
       assert.ok(fs.existsSync(path.join(staged, `branding/app-${app}.ico`)));
       assert.equal(fs.existsSync(path.join(staged, "desktop/normal.test.cjs")), false);
     } finally {

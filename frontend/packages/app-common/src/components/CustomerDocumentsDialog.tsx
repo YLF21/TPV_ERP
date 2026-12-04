@@ -55,6 +55,7 @@ const emptyFilters = { search: "", status: "", dateFrom: "", dateTo: "" };
 type Props = {
   customer: { id: string; clientId: string; fiscalName: string };
   session: UserSession; locale: LocaleCode; app?: AppKind; canEdit: boolean; active?: boolean;
+  onOpenDebts?: () => void;
   onEdit: () => void; onClose: () => void;
 };
 
@@ -63,7 +64,7 @@ export function canReadCustomerDocuments(permissions: Permission[], tab: Tab): b
     || permission === "VENTA" || permission === tabs.find((item) => item.key === tab)?.permission);
 }
 
-export function CustomerDocumentsDialog({ customer, session, locale, app = "venta", canEdit, active = true, onEdit, onClose }: Props) {
+export function CustomerDocumentsDialog({ customer, session, locale, app = "venta", canEdit, active = true, onOpenDebts, onEdit, onClose }: Props) {
   const t = createTranslator(locale);
   const filterFormId = useId();
   const [tab, setTab] = useState<Tab>(() => tabs.find((item) => canReadCustomerDocuments(session.permissions, item.key))?.key ?? "tickets");
@@ -392,6 +393,7 @@ export function CustomerDocumentsDialog({ customer, session, locale, app = "vent
             title={!canReadCustomerDocuments(session.permissions, item.key) ? t("customerDocuments.noAccess") : undefined}
             onClick={() => selectTab(item.key)}>{t(`customerDocuments.${item.key}`)} <kbd>{item.shortcut}</kbd></button>)}
         </div>
+        {onOpenDebts && <button type="button" onClick={onOpenDebts}>{t("openingDebts.openingDebts")}</button>}
         <button type="button" disabled={!canEdit} onClick={onEdit}>{t("customerDocuments.edit")}</button>
       </div>
       {app !== "pda" ? <form id={filterFormId} className="customer-documents-filter-form" onSubmit={(event) => event.preventDefault()}>

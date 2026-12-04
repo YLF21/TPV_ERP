@@ -58,34 +58,7 @@ describe("APP GESTION module access", () => {
   });
 
   it("allows ADMIN into every module", () => {
-    expect(visibleGestionModules(session(["ADMIN"]))).toHaveLength(13);
-  });
-
-  it("opens data migration history to the existing sales and purchase readers", () => {
-    expect(canOpenGestionModule(
-      session(["APP_GESTION_ACCESS", "GESTION_VENTAS"]),
-      "gestion.migrationHistory"
-    )).toBe(true);
-    expect(canOpenGestionModule(
-      session(["APP_GESTION_ACCESS", "GESTION_CUENTAS"]),
-      "gestion.migrationHistory"
-    )).toBe(true);
-    expect(canOpenGestionModule(
-      session(["APP_GESTION_ACCESS", "GESTION_PRODUCTO"]),
-      "gestion.migrationHistory"
-    )).toBe(true);
-    expect(canOpenGestionModule(
-      session(["APP_GESTION_ACCESS", "GESTION_ALMACEN"]),
-      "gestion.migrationHistory"
-    )).toBe(true);
-    expect(canOpenGestionModule(
-      session(["APP_GESTION_ACCESS", "CUSTOMER_RECEIVABLES_READ"]),
-      "gestion.migrationHistory"
-    )).toBe(true);
-    expect(canOpenGestionModule(
-      session(["GESTION_VENTAS"]),
-      "gestion.migrationHistory"
-    )).toBe(false);
+    expect(visibleGestionModules(session(["ADMIN"]))).toHaveLength(12);
   });
 
   it("opens document templates only with APP GESTION access and template management", () => {

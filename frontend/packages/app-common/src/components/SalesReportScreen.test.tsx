@@ -41,6 +41,7 @@ import type { TableLayout } from "./tableLayoutPreferences";
 import type { UseTableLayoutPreferenceResult } from "./useTableLayoutPreference";
 import type { TerminalContext, UserSession } from "../types";
 import { defaultHardwareConfig } from "../hardware/hardware";
+import { createTranslator } from "../i18n/LocalizedMessages";
 
 const session: UserSession = {
   username: "admin",
@@ -86,6 +87,50 @@ afterEach(() => {
 });
 
 describe("SalesReportScreen", () => {
+  it("opens the historical Excel from the real empty sales documents toolbar in Gestion", () => {
+    const t = createTranslator("es");
+    const request = vi.fn().mockImplementation((path: string) => path === "/sales-activity/filter-options"
+      ? Promise.resolve({ earliestDate: "2020-01-01", currentDate: "2026-12-04" })
+      : Promise.resolve({ items: [], nextCursor: null, hasMore: false, ticketCount: 0, invoiceCount: 0,
+        total: "0.00", dateFrom: "2026-12-04", dateTo: "2026-12-04", currentDate: "2026-12-04" }));
+    render(<SalesReportScreen app="gestion" locale="es"
+      session={{ ...session, permissions: ["GESTION_VENTAS"], accessToken: "token" }}
+      terminalContext={terminalContext} initialReport="salesReport.salesDocuments" request={request}
+      onBack={vi.fn()} onLocaleChange={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: t("salesReport.moreActions") })).not.toBeInTheDocument();
+    const historicalExcel = screen.getByRole("button", { name: t("migratedReportExport.action") });
+    expect(historicalExcel).toBeEnabled();
+    fireEvent.click(historicalExcel);
+    expect(screen.getByRole("dialog", { name: t("migratedReportExport.title") })).toBeInTheDocument();
+    expect(screen.getByText(t("migratedReportExport.scopeSales"))).toBeInTheDocument();
+  });
+
+  it.each([
+    ["salesReport.tickets", ["GESTION_VENTAS"], "migratedReportExport.scopeSales"],
+    ["salesReport.inputInvoices", ["GESTION_PRODUCTO"], "migratedReportExport.scopePurchases"]
+  ] as const)("opens the historical Excel for %s in Gestion", (initialReport, permissions, scopeKey) => {
+    const t = createTranslator("es");
+    const request = vi.fn().mockResolvedValue({ items: [], nextCursor: null, hasMore: false });
+    render(<SalesReportScreen app="gestion" locale="es"
+      session={{ ...session, permissions: [...permissions], accessToken: "token" }}
+      terminalContext={terminalContext} initialReport={initialReport} request={request}
+      onBack={vi.fn()} onLocaleChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: t("salesReport.moreActions") }));
+    fireEvent.click(screen.getByRole("menuitem", { name: t("migratedReportExport.action") }));
+    expect(screen.getByRole("dialog", { name: t("migratedReportExport.title") })).toBeInTheDocument();
+    expect(screen.getByText(t(scopeKey))).toBeInTheDocument();
+  });
+
+  it("keeps the migrated Excel out of Venta", () => {
+    const t = createTranslator("es");
+    render(<SalesReportScreen app="venta" locale="es"
+      session={{ ...session, accessToken: "token" }} terminalContext={terminalContext}
+      initialReport="salesReport.tickets" request={vi.fn().mockResolvedValue({ items: [], nextCursor: null, hasMore: false })}
+      onBack={vi.fn()} onLocaleChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: t("salesReport.moreActions") }));
+    expect(screen.queryByRole("menuitem", { name: t("migratedReportExport.action") })).not.toBeInTheDocument();
+  });
+
   it("only enables cancellation for a selected confirmed ticket and an authorized role", () => {
     const confirmedTicket = {
       __documentId: "ticket-1",

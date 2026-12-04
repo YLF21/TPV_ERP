@@ -1,4 +1,5 @@
-import { apiRequest, type PaymentMethodView } from "@tpverp/app-common";
+import { apiRequest } from "../api/client";
+import type { PaymentMethodView } from "../sale/paymentMethods";
 
 export type OpeningDebtParty = "customers" | "suppliers";
 export type OpeningDebt = {
@@ -28,11 +29,12 @@ export type OpeningDebtPaymentResult = { paymentId: string; debt: OpeningDebt };
 
 export function loadOpeningDebts(
   party: OpeningDebtParty,
+  partyId: string,
   offset: number,
   token?: string,
   request: typeof apiRequest = apiRequest,
 ) {
-  return request<OpeningDebt[]>(`/opening-debts/${party}?offset=${offset}&limit=50`, { token });
+  return request<OpeningDebt[]>(`/opening-debts/${party}?partyId=${encodeURIComponent(partyId)}&offset=${offset}&limit=50`, { token });
 }
 
 export function loadOpeningDebtPaymentMethods(
@@ -45,12 +47,13 @@ export function loadOpeningDebtPaymentMethods(
 
 export function payOpeningDebt(
   party: OpeningDebtParty,
+  partyId: string,
   debtId: string,
   payment: OpeningDebtPayment,
   token?: string,
   request: typeof apiRequest = apiRequest,
 ) {
-  return request<OpeningDebtPaymentResult>(`/opening-debts/${party}/${encodeURIComponent(debtId)}/payments`, {
+  return request<OpeningDebtPaymentResult>(`/opening-debts/${party}/${encodeURIComponent(debtId)}/payments?partyId=${encodeURIComponent(partyId)}`, {
     token,
     method: "POST",
     body: payment,

@@ -57,6 +57,8 @@
   gap: 4px;
 }
 
+.sales-activity-output-actions:has(.sales-activity-migrated-export) { flex-wrap: wrap; }
+
 .sales-activity-visualization {
   padding-right: 6px;
   border-right: 1px solid var(--activity-line);

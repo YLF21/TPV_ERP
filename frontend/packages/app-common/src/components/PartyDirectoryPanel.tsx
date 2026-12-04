@@ -1,3 +1,4 @@
+import { OpeningDebtsPanel, canReadOpeningDebts } from "./OpeningDebtsPanel";
 import { ErpConfirmDialog } from "./ErpConfirmDialog";
 import { useTableArrowRepeat } from "./useTableArrowRepeat";
 import { useTableInitialFocus } from "./useTableInitialFocus";
@@ -459,6 +460,9 @@ export function PartyDirectoryPanel({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [status, setStatus] = useState("");
+  const [debtTab, setDebtTab] = useState(false);
+  const [debtsOpened, setDebtsOpened] = useState(false);
+  const [debtPaymentBusy, setDebtPaymentBusy] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [memberTab, setMemberTab] = useState<"customer" | "loyalty">("customer");
   const memberTabId = useId();
@@ -779,6 +783,7 @@ export function PartyDirectoryPanel({
     setFormErrors((current) => current.filter((candidate) => candidate !== field && !(identityChanged && candidate === "documentNumber")));
   }
   function openNew() {
+    setDebtTab(false); setDebtsOpened(false);
     focusPartyEditor.current = ventaEditor;
     const nextForm = customerEditor ? { ...emptyPartyForm, creditEnabled: false } : emptyPartyForm;
     setSelectedId(null); setForm(nextForm); setInitialForm(nextForm); setFormErrors([]); setDocumentError(""); setStatus("");
@@ -786,7 +791,8 @@ export function PartyDirectoryPanel({
     if (bookEditor) addressBook.openNew(nextForm);
     setMemberCandidateQuery(""); setMemberCandidateId(null); setDialogOpen(true);
   }
-  function openEntry(entry: PartyDirectoryEntry) {
+  function openEntry(entry: PartyDirectoryEntry, debts = false) {
+    setDebtTab(debts); setDebtsOpened(debts);
     focusPartyEditor.current = ventaEditor;
     setSelectedId(entry.id);
     setMemberTab("customer");
@@ -892,7 +898,7 @@ export function PartyDirectoryPanel({
   });
 
   function closeDialog(confirmed = false) {
-    if (!saving && !centralBusy) {
+    if (!saving && !centralBusy && !debtPaymentBusy) {
       if (!confirmed && (!isMember || (app !== "pda" && selectedId)) && (JSON.stringify(form) !== JSON.stringify(initialForm) || bookEditor && addressBook.dirty)) {
         if (classicWindow) { setConfirmation("discard"); return; }
         if (!window.confirm(t("party.confirm.discard"))) return;
@@ -1360,6 +1366,7 @@ export function PartyDirectoryPanel({
       customer={customers.find((customer) => customer.id === historyCustomer.id) ?? historyCustomer}
       app={app} locale={locale} session={session} canEdit={canWrite} active={!dialogOpen && !retirementOpen}
       onClose={() => { setHistoryCustomer(null); selectedRowRef.current?.focus({ preventScroll: true }); }}
+      onOpenDebts={app === "gestion" && canReadOpeningDebts(session) ? () => openEntry(customers.find((customer) => customer.id === historyCustomer.id) ?? historyCustomer, true) : undefined}
       onEdit={() => { if (canWrite) openEntry(customers.find((customer) => customer.id === historyCustomer.id) ?? historyCustomer); }}
     />}
     {dialogOpen && <div className={`filter-overlay${classicWindow ? " erp-classic-overlay" : ""}`} role="dialog" aria-modal="true" aria-labelledby="party-form-title">
@@ -1371,9 +1378,20 @@ export function PartyDirectoryPanel({
               if (addressBook.dirty || addressBook.status === "CONFLICT") setAddressReloadConfirmation(true);
               else void addressBook.reload(form);
             }}>{t("party.customerEditor.address.reload")}</button>}
-          {app === "pda" ? <button type="button" className="erp-dialog-action-cancel" onClick={() => closeDialog()}>{t("common.close")}</button> : <WindowCloseButton aria-label={t("common.close")} onClick={() => closeDialog()} >{t("common.close")}</WindowCloseButton>}
+          {app === "pda" ? <button type="button" className="erp-dialog-action-cancel" onClick={() => closeDialog()}>{t("common.close")}</button> : <WindowCloseButton aria-label={t("common.close")} disabled={debtPaymentBusy} onClick={() => closeDialog()} >{t("common.close")}</WindowCloseButton>}
         </header>
-        {isMember ? memberDialogContent : partyEditForm}
+        {app === "gestion" && !isMember && selectedId && canReadOpeningDebts(session, isSupplier ? "suppliers" : "customers") ? <>
+          <div className="party-member-tabs" role="tablist" aria-label={t("openingDebts.details")}>
+            <button type="button" role="tab" aria-selected={!debtTab} disabled={debtPaymentBusy} onClick={() => setDebtTab(false)}>{t("openingDebts.details")}</button>
+            <button type="button" role="tab" aria-selected={debtTab} autoFocus={debtTab} disabled={debtPaymentBusy} onClick={() => { setDebtsOpened(true); setDebtTab(true); }}>{t("openingDebts.openingDebts")}</button>
+          </div>
+          {!debtTab && partyEditForm}
+          <div className="party-opening-debts-content" hidden={!debtTab}>
+            {debtsOpened && <OpeningDebtsPanel party={isSupplier ? "suppliers" : "customers"} partyId={selectedId} partyName={form.name}
+              locale={locale} session={session} terminalContext={terminalContext} t={t}
+              onBusyChange={setDebtPaymentBusy} onPayment={() => void load(false)} />}
+          </div>
+        </> : isMember ? memberDialogContent : partyEditForm}
       </section>
     </div>}
     {retirementOpen && selected && !isMember && <SafeRetirementDialog

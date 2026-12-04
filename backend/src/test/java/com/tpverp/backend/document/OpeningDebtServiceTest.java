@@ -20,6 +20,52 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 
 class OpeningDebtServiceTest {
+    @Test void partyFilterKeepsStoreCompanyAndPaginationScope() {
+        for (boolean supplier : new boolean[] {false, true}) {
+            Fixture f = new Fixture(supplier);
+            when(f.debts.list(f.store, f.company, supplier, f.debt.partyId(), 25, 10)).thenReturn(List.of(f.debt));
+            assertThat(f.service.list(supplier, f.debt.partyId(), 25, 10, f.auth)).containsExactly(f.debt);
+            verify(f.debts).list(f.store, f.company, supplier, f.debt.partyId(), 25, 10);
+            f.service.list(supplier, 0, 50, f.auth);
+            verify(f.debts).list(f.store, f.company, supplier, null, 0, 50);
+        }
+    }
+    @Test void partyContextDoesNotBypassReadOrPaymentPermissions() {
+        for (boolean supplier : new boolean[] {false, true}) {
+            Fixture f = new Fixture(supplier);
+            var auth = new UsernamePasswordAuthenticationToken("user", "token",
+                    List.of(new SimpleGrantedAuthority(supplier ? "SUPPLIERS_EDIT" : "CUSTOMERS_EDIT")));
+            assertThatThrownBy(() -> f.service.list(supplier, f.debt.partyId(), 0, 50, auth))
+                    .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+            assertThatThrownBy(() -> f.service.pay(supplier, f.document, f.debt.partyId(), f.request, auth))
+                    .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+            verifyNoInteractions(f.debts);
+        }
+    }
+    @Test void partyContextIsCheckedBeforeReadingOrReplayingAnyPayment() {
+        for (boolean supplier : new boolean[] {false, true}) {
+            Fixture f = new Fixture(supplier);
+            when(f.debts.payment(f.request.requestId())).thenReturn(Optional.of(new OpeningDebtRepository.Payment(
+                    UUID.randomUUID(), f.document, f.request.methodId(), f.request.amount(), null, null)));
+            assertThatThrownBy(() -> f.service.pay(supplier, f.document, UUID.randomUUID(), f.request, f.auth))
+                    .hasMessage("DEBT_NOT_FOUND");
+            verify(f.debts, never()).payment(any());
+            verify(f.debts, never()).insertPayment(any(), any(), any(), any(), any(), any(), any(), any());
+            verifyNoInteractions(f.methods, f.terminals, f.cash);
+        }
+    }
+    @Test void matchingPartyContextPreservesIdempotencyForBothDebtTypes() {
+        for (boolean supplier : new boolean[] {false, true}) {
+            Fixture f = new Fixture(supplier);
+            UUID paymentId = UUID.randomUUID();
+            when(f.debts.payment(f.request.requestId())).thenReturn(Optional.of(new OpeningDebtRepository.Payment(
+                    paymentId, f.document, f.request.methodId(), f.request.amount(), null, null)));
+            assertThat(f.service.pay(supplier, f.document, f.debt.partyId(), f.request, f.auth).paymentId())
+                    .isEqualTo(paymentId);
+            verify(f.debts, never()).insertPayment(any(), any(), any(), any(), any(), any(), any(), any());
+            verifyNoInteractions(f.terminals, f.cash);
+        }
+    }
     @Test void supplierPaymentsRequireAdminNotMasterDataOrCustomerPaymentPermission() {
         var auth = new UsernamePasswordAuthenticationToken("user", "token",
                 List.of(new SimpleGrantedAuthority("CUSTOMER_RECEIVABLES_PAY"), new SimpleGrantedAuthority("SUPPLIERS_EDIT")));

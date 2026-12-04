@@ -51,12 +51,31 @@ class OpeningDebtPostgreSqlTest {
                 assertThat(count(jdbc, "documento_linea")).isZero();
                 assertThat(fixture.exposure()).isEqualByComparingTo("100");
 
+                for (boolean supplierDebt : new boolean[] {false, true}) {
+                    UUID partyId = supplierDebt ? fixture.supplier : fixture.customer;
+                    UUID documentId = supplierDebt ? fixture.payable : fixture.receivable;
+                    assertThat(fixture.service.list(supplierDebt, partyId, 0, 1, fixture.auth))
+                            .extracting(OpeningDebtRepository.Debt::id).containsExactly(documentId);
+                    assertThat(fixture.service.list(supplierDebt, partyId, 1, 1, fixture.auth)).isEmpty();
+                    assertThat(fixture.service.list(supplierDebt, UUID.randomUUID(), 0, 1, fixture.auth)).isEmpty();
+                    var wrongPartyRequest = fixture.request(fixture.cash, "10", null);
+                    assertThatThrownBy(() -> transaction.execute(status -> fixture.service.pay(supplierDebt,
+                            documentId, UUID.randomUUID(), wrongPartyRequest, fixture.auth)))
+                            .hasMessage("DEBT_NOT_FOUND");
+                }
+                assertThat(count(jdbc, "documento_pago")).isZero();
+
                 var partial = fixture.request(fixture.cash, "30", null);
-                var first = transaction.execute(status -> fixture.service.pay(false, fixture.receivable, partial, fixture.auth));
+                var first = transaction.execute(status -> fixture.service.pay(false, fixture.receivable, fixture.customer, partial, fixture.auth));
                 assertThat(first.debt().status()).isEqualTo("PARCIAL");
                 assertThat(first.debt().outstanding()).isEqualByComparingTo("70");
                 var replay = transaction.execute(status -> fixture.service.pay(false, fixture.receivable, partial, fixture.auth));
                 assertThat(replay.paymentId()).isEqualTo(first.paymentId());
+                var scopedReplay = transaction.execute(status -> fixture.service.pay(false, fixture.receivable,
+                        fixture.customer, partial, fixture.auth));
+                assertThat(scopedReplay.paymentId()).isEqualTo(first.paymentId());
+                assertThatThrownBy(() -> transaction.execute(status -> fixture.service.pay(false, fixture.receivable,
+                        UUID.randomUUID(), partial, fixture.auth))).hasMessage("DEBT_NOT_FOUND");
                 assertThat(count(jdbc, "documento_pago")).isOne();
                 assertThat(fixture.exposure()).isEqualByComparingTo("70");
                 assertThatThrownBy(() -> transaction.execute(status -> fixture.service.pay(false, fixture.receivable,

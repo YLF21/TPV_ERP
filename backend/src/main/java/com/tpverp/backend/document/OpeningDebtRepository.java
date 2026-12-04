@@ -73,8 +73,12 @@ public class OpeningDebtRepository {
                 .stream().findFirst();
     }
     public List<Debt> list(UUID storeId, UUID companyId, boolean supplier, int offset, int limit) {
-        return jdbc.query(select() + " order by d.fecha,d.id limit ? offset ?", this::debt,
-                storeId, companyId, type(supplier), limit, offset);
+        return list(storeId, companyId, supplier, null, offset, limit);
+    }
+    public List<Debt> list(UUID storeId, UUID companyId, boolean supplier, UUID partyId, int offset, int limit) {
+        String filter = supplier ? "d.proveedor_id" : "d.cliente_id";
+        return jdbc.query(select() + " and (cast(? as uuid) is null or " + filter + " = ?) order by d.fecha,d.id limit ? offset ?",
+                this::debt, storeId, companyId, type(supplier), partyId, partyId, limit, offset);
     }
     public Optional<Payment> payment(UUID requestId) {
         return jdbc.query("""

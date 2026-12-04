@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { TerminalContext, UserSession } from "../types";
 import { WarehouseScreen } from "./WarehouseScreen";
+import { createTranslator } from "../i18n/LocalizedMessages";
 import { userCanManageWarehouse, visibleWarehouseSectionsForSession } from "./warehouseAccess";
 
 const terminalContext: TerminalContext = {
@@ -57,6 +58,20 @@ describe("WarehouseScreen", () => {
     expect(html).not.toContain("<aside");
     expect(html).not.toContain("report-brand-back");
     expect(html).not.toContain("session-top-controls");
+  });
+
+  it("offers the migrated purchase Excel in Gestion supplier documents only", () => {
+    const action = createTranslator("es")("migratedReportExport.action");
+    const renderSection = (app: "gestion" | "venta", initialSection: "purchaseInvoices" | "purchaseDeliveryNotes" | "output") =>
+      renderToStaticMarkup(<WarehouseScreen app={app} locale="es"
+        session={{ ...warehouseSession(["GESTION_ALMACEN"]), accessToken: "token" }}
+        terminalContext={terminalContext} onBack={vi.fn()} onLocaleChange={vi.fn()}
+        embedded initialSection={initialSection} />);
+    for (const section of ["purchaseInvoices", "purchaseDeliveryNotes"] as const) {
+      expect(renderSection("gestion", section)).toContain(action);
+      expect(renderSection("venta", section)).not.toContain(action);
+    }
+    expect(renderSection("gestion", "output")).not.toContain(action);
   });
 
   it("opens the requested stock document editor when launched from Almacenes", () => {
