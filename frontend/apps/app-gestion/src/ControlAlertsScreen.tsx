@@ -463,6 +463,7 @@ function AlertsTimelineView({ session, t, locale, range, defaultRange, onResetRa
   const [assigneesRefresh, setAssigneesRefresh] = useState(0);
   const [transitionComment, setTransitionComment] = useState("");
   const [relatedDocument, setRelatedDocument] = useState<RelatedDocument | null>(null);
+  const documentOpenerRef = useRef<HTMLElement | null>(null);
   const [documentLoading, setDocumentLoading] = useState(false);
   const [documentError, setDocumentError] = useState(false);
   const [detailRefresh, setDetailRefresh] = useState(0);
@@ -587,8 +588,9 @@ function AlertsTimelineView({ session, t, locale, range, defaultRange, onResetRa
     finally { setWorkSaving(false); }
   }
 
-  async function openDocument() {
+  async function openDocument(trigger: HTMLElement) {
     if (!selected || !canOpenRelatedSale(session, selected)) return;
+    documentOpenerRef.current = trigger;
     const id = selected.id;
     setDocumentLoading(true);
     setDocumentError(false);
@@ -709,9 +711,9 @@ function AlertsTimelineView({ session, t, locale, range, defaultRange, onResetRa
           <AlertDetailPanel session={session} t={t} locale={locale} timeZone={timeZone} selected={selected?.id === selectedId ? selected : null} loading={detailLoading && selected?.id !== selectedId} error={false}
             pendingAction={pendingAction} comment={transitionComment} documentLoading={documentLoading} documentError={documentError} assigneesLoaded={assigneesLoaded}
             assignees={assignees} workSaving={workSaving || detailLoading} onCommentChange={setTransitionComment}
-            onTransition={(action) => void runTransition(action)} onOpenDocument={() => void openDocument()} onSaveWork={(work) => void saveWork(work)} />
+            onTransition={(action) => void runTransition(action)} onOpenDocument={(trigger) => void openDocument(trigger)} onSaveWork={(work) => void saveWork(work)} />
       </ControlAlertDialog>}
-      {relatedDocument && <RelatedDocumentDialog document={relatedDocument} t={t} onClose={() => setRelatedDocument(null)} />}
+      {relatedDocument && <RelatedDocumentDialog document={relatedDocument} t={t} restoreFocus={documentOpenerRef.current} onClose={() => setRelatedDocument(null)} />}
     </div>
   );
 }
@@ -727,9 +729,9 @@ function formatDayHeading(value: string, t: Translator, locale: LocaleCode, time
 }
 
 // Follow the workspace dialog focus/portal pattern, with only the top dialog active.
-function ControlAlertDialog({ id, title, closeLabel, children, onClose, inactive = false, closeDisabled = false, className = "" }: {
+function ControlAlertDialog({ id, title, closeLabel, children, onClose, inactive = false, closeDisabled = false, className = "", restoreFocus }: {
   id: string; title: string; closeLabel: string; children: ReactNode; onClose: () => void;
-  inactive?: boolean; closeDisabled?: boolean; className?: string;
+  inactive?: boolean; closeDisabled?: boolean; className?: string; restoreFocus?: HTMLElement | null;
 }) {
   const dialogRef = useRef<HTMLElement>(null);
   const stateRef = useRef({ onClose, inactive, closeDisabled });
@@ -762,8 +764,18 @@ function ControlAlertDialog({ id, title, closeLabel, children, onClose, inactive
     return () => {
       window.cancelAnimationFrame(frame);
       document.removeEventListener("keydown", onKeyDown);
-      const restore = previousFocus?.isConnected ? previousFocus : document.querySelector<HTMLElement>('[data-control-alert-row][aria-selected="true"]');
-      restore?.focus({ preventScroll: true });
+      // The parent dialog can still be inert while React unmounts the nested dialog.
+      // Restore focus after React finishes that commit and removes the inert attribute.
+      queueMicrotask(() => {
+        // StrictMode also runs effect cleanup while the dialog remains mounted.
+        if (dialog?.isConnected) return;
+        const restore = restoreFocus?.isConnected ? restoreFocus : previousFocus?.isConnected ? previousFocus : document.querySelector<HTMLElement>('[data-control-alert-row][aria-selected="true"]');
+        const dialogs = document.querySelectorAll<HTMLElement>('[data-control-dialog]');
+        const topDialog = dialogs[dialogs.length - 1];
+        if (topDialog && (!restore || !topDialog.contains(restore))) return;
+        if (restore?.closest('[inert]')) return;
+        restore?.focus({ preventScroll: true });
+      });
     };
   }, []);
   return createPortal(<div className="gestion-modal-backdrop gestion-control-dialog-backdrop gestion-classic-tables erp-classic-tables" role="presentation" onMouseDown={(event) => {
@@ -794,7 +806,7 @@ function AlertDetailPanel({ session, t, locale, timeZone, selected, loading, err
   workSaving: boolean;
   onCommentChange: (value: string) => void;
   onTransition: (action: ControlAlertTransition) => void;
-  onOpenDocument: () => void;
+  onOpenDocument: (trigger: HTMLElement) => void;
   onSaveWork: (work: { priority: ControlAlertPriority; assigneeId: string; dueAt: string; comment: string }) => void;
 }) {
   const canManage = canManageControlAlerts(session);
@@ -842,7 +854,7 @@ function AlertDetailPanel({ session, t, locale, timeZone, selected, loading, err
           {!selected.type.includes("PRICE") && <p className="gestion-alert-detail-summary">{alertSummary(selected, t, locale)}</p>}
           <AlertEvidence alert={selected} t={t} locale={locale} timeZone={timeZone} />
           <p className="gestion-alert-applied-rule"><strong>{t("gestion.controlAlerts.rule")}: </strong>{ruleDisplayName(selected.type, selected.ruleName || selected.type, t)}{selected.ruleVersion != null && ` · ${t("gestion.controlAlerts.ruleVersion")} ${selected.ruleVersion}`}</p>
-          {canOpenRelatedSale(session, selected) && <button type="button" className="gestion-alert-document-button" disabled={documentLoading} onClick={onOpenDocument}>{documentLoading ? t("common.loading") : t("gestion.controlAlerts.openDocument")}</button>}
+          {canOpenRelatedSale(session, selected) && <button type="button" className="gestion-alert-document-button" disabled={documentLoading} onClick={(event) => onOpenDocument(event.currentTarget)}>{documentLoading ? t("common.loading") : t("gestion.controlAlerts.openDocument")}</button>}
           {documentError && <p className="gestion-inline-error">{t("gestion.controlAlerts.documentError")}</p>}
           {canManage && selected.status !== "CLOSED" && selected.status !== "DISMISSED" && (
             <section className="gestion-alert-work-editor">
@@ -1059,9 +1071,9 @@ function RuleConfigurationDialog({ token, t, initialType, catalog, rules, onClos
   );
 }
 
-function RelatedDocumentDialog({ document, t, onClose }: { document: RelatedDocument; t: Translator; onClose: () => void }) {
+function RelatedDocumentDialog({ document, t, onClose, restoreFocus }: { document: RelatedDocument; t: Translator; onClose: () => void; restoreFocus: HTMLElement | null }) {
   return (
-    <ControlAlertDialog id="related-document" title={`${localizedDocumentType(document.type, t)} · ${document.number}`} closeLabel={t("common.close")} onClose={onClose} className="gestion-control-document-modal">
+    <ControlAlertDialog id="related-document" title={`${localizedDocumentType(document.type, t)} · ${document.number}`} closeLabel={t("common.close")} onClose={onClose} restoreFocus={restoreFocus} className="gestion-control-document-modal">
       <div className="gestion-document-dialog">
         <dl><div><dt>{t("gestion.controlDocument.status")}</dt><dd>{localizedDocumentStatus(document.status, t)}</dd></div><div><dt>{t("gestion.controlDocument.date")}</dt><dd>{formatDocumentDate(document.date)}</dd></div><div><dt>{t("gestion.controlDocument.customer")}</dt><dd>{document.customerName || t("gestion.controlAlerts.unknownCustomer")}</dd></div></dl>
         <div className="gestion-document-lines"><table><thead><tr><th>{t("gestion.controlDocument.product")}</th><th>{t("gestion.controlDocument.quantity")}</th><th>{t("gestion.controlDocument.price")}</th><th>{t("gestion.controlDocument.discount")}</th><th>{t("gestion.controlDocument.total")}</th></tr></thead><tbody>{document.lines.map((line) => <tr key={`${line.position}:${line.productId ?? line.code ?? line.name}`}><td>{line.name}</td><td>{formatNumber(line.quantity)}</td><td>{formatCurrency(line.unitPrice, document.currency)}</td><td>{`${formatNumber(line.discount)} %`}</td><td>{formatCurrency(line.total, document.currency)}</td></tr>)}</tbody></table></div>

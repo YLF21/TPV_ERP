@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ApiError, createTranslator, type UserSession } from "@tpverp/app-common";
@@ -238,7 +239,7 @@ describe("control alert timeline", () => {
       data: { changedLines: [{ position: 1, productId: "internal-product", name: "Coffee", code: "COF-1", originalPrice: 10, appliedPrice: 12, changePercent: -20 }] }
     };
     vi.mocked(api.loadRelatedDocument).mockResolvedValue({ id: "doc-1", number: "T-100", type: "TICKET", status: "CONFIRMED", date: "2026-09-16", customerId: "internal-customer", customerName: "Client Shop", globalDiscount: 0, baseTotal: 10, taxTotal: 2, total: 12, currency: "EUR", lines: [], payments: [] });
-    renderScreen([...managerPermissions, "GESTION_VENTAS"]);
+    render(<StrictMode><ControlAlertsScreen session={session([...managerPermissions, "GESTION_VENTAS"])} t={(key) => key} locale="es" /></StrictMode>);
     const detail = await openDetail();
     expect(within(detail).getByText("Front counter")).not.toBeNull();
     expect(within(detail).getByText("Lucía")).not.toBeNull();
@@ -248,6 +249,7 @@ describe("control alert timeline", () => {
     const openDocument = within(detail).getByRole("button", { name: "gestion.controlAlerts.openDocument" });
     openDocument.focus();
     fireEvent.click(openDocument);
+    openDocument.blur(); // Disabling the opener during the fetch can move focus to body.
     const documentDialog = await screen.findByRole("dialog", { name: /T-100/ });
     expect(detail.hasAttribute("inert")).toBe(true);
     expect(within(documentDialog).getByText("Client Shop")).not.toBeNull();
