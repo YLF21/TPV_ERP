@@ -40,9 +40,9 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
-@DataJpaTest(showSql = false)
+@DataJpaTest(showSql = false, properties = "tpv.sync.worker-enabled=true")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({FlywayPostgreSqlConfiguration.class, CustomerService.class, CustomerAddressBookService.class, CustomerIdentityOperations.class,
+@Import({FlywayPostgreSqlConfiguration.class, CustomerService.class, CustomerAddressBookService.class, CustomerIdentityQueue.class, CustomerIdentityOperations.class,
         CustomerIdentityCoordinator.class, CustomerAdoptionOperations.class, CustomerAdoptionService.class,
         SyncOutboxService.class, PartyCodeAllocator.class, CustomerAdoptionFlowPostgreSqlTest.Configuration.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -57,6 +57,7 @@ class CustomerAdoptionFlowPostgreSqlTest {
     @Autowired CustomerAdoptionService service;
     @Autowired CustomerAdoptionOperations operations;
     @Autowired CustomerService normalCustomers;
+    @Autowired CustomerIdentityQueue identityQueue;
     @Autowired CompanyRepository companies;
     @Autowired StoreRepository stores;
     @Autowired CustomerRepository customers;
@@ -196,6 +197,7 @@ class CustomerAdoptionFlowPostgreSqlTest {
         });
         var edited = normalCustomers.update(adopted.customer().id(), new CustomerService.CustomerCommand(
                 "Edited profile", DocumentType.DNI, "00000002W", null, null, null, null, BigDecimal.ZERO, false, null));
+        identityQueue.publishPending();
         var stored = customers.findById(edited.id()).orElseThrow();
         assertThat(stored.getClientId()).isEqualTo(adopted.customer().clientId());
         assertThat(stored.getSaasClientCode()).isEqualTo("CENTRAL-001");

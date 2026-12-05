@@ -1,6 +1,6 @@
 # Cierre técnico selectivo de sesiones antiguas de alta
 
-Esta utilidad es una entrada CLI local del JAR técnico. No existe una ruta HTTP, comando del protocolo de escritorio ni acción Electron para invocarla. No autentica ni suplanta a un usuario ERP, no reutiliza tokens y no modifica cuentas, claves o licencias. No cambia el preflight de migración ni actualiza el esquema. Admite esquemas 308 y 309.
+Esta utilidad es una entrada CLI local del JAR técnico. No existe una ruta HTTP, comando del protocolo de escritorio ni acción Electron para invocarla. No autentica ni suplanta a un usuario ERP, no reutiliza tokens y no modifica cuentas, claves o licencias. No cambia el preflight de migración ni actualiza el esquema. Admite esquemas 308, 309 y 310.
 
 ## Condiciones obligatorias
 

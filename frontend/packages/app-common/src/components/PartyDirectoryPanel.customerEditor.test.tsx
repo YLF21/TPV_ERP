@@ -60,27 +60,28 @@ function selectNewAddress(dialog: HTMLElement) {
 }
 
 describe("Venta customer editor", () => {
-  it("starts with document fields, credit disabled and no legacy reuse help", async () => {
+  it("starts with document fields, focuses the required name and offers central reuse", async () => {
     const dialog = await newCustomer();
     const number = within(dialog).getByLabelText("Número de documento");
     const name = within(dialog).getByLabelText("Nombre o razón social");
-    expect(number).toHaveFocus();
+    expect(name).toHaveFocus();
+    expect(number).not.toBeRequired();
     expect(number.compareDocumentPosition(name) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(dialog).getByRole("checkbox", { name: "Permitir ventas a crédito" })).not.toBeChecked();
     expect(within(dialog).getByRole("checkbox", { name: "Crear miembro" })).not.toBeChecked();
-    expect(within(dialog).queryByText(/¿Ya existe en otra tienda/)).not.toBeInTheDocument();
-    expect(within(dialog).getByRole("button", { name: "Validar" })).toBeDisabled();
+    expect(within(dialog).getByText(/¿Ya existe en otra tienda/)).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Consultar en central" })).toBeDisabled();
   });
 
-  it("shows the existing SaaS identity and Accept closes the complete new-customer window", async () => {
+  it("shows a central match without closing the new-customer window", async () => {
     const respond = request.getMockImplementation()!;
     request.mockImplementation(async (path, options) => path === "/customers/central-lookup" ? { centralCode: "C-009999", documentNumber: "87654321X" } : respond(path, options));
     const dialog = await newCustomer(); fillIdentity(dialog);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Validar" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Consultar en central" }));
     const notice = await screen.findByRole("alertdialog", { name: "Cliente existente" });
-    expect(notice).toHaveTextContent("El cliente con documento 87654321X ya existe Código cliente: C-009999");
+    expect(notice).toHaveTextContent("C-009999");
     fireEvent.click(within(notice).getByRole("button", { name: "Aceptar" }));
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(dialog).toBeInTheDocument();
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(request.mock.calls.some(([path, options]) => path === "/customers/adopt-central" || path === "/customers" && options?.method === "POST")).toBe(false);
   });

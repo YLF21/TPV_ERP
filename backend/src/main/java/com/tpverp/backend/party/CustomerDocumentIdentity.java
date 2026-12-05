@@ -11,8 +11,19 @@ public record CustomerDocumentIdentity(DocumentType canonicalType, String canoni
     private static final Pattern NIE = Pattern.compile("[XYZ][0-9]{7}[A-Z]");
 
     public CustomerDocumentIdentity {
-        canonicalType = canonicalType(canonicalType);
-        canonicalNumber = normalizeNumber(canonicalNumber);
+        canonicalNumber = PartyValues.document(canonicalNumber);
+        canonicalType = canonicalNumber == null || canonicalType == null ? null : canonicalType(canonicalType);
+    }
+
+    /** Presence and canonical key only: association is not a fiscal validation. */
+    public static CustomerDocumentIdentity registration(DocumentType type, String number) {
+        return new CustomerDocumentIdentity(canonicalType(type), normalizeNumber(number));
+    }
+
+    public static CustomerDocumentIdentity validate(DocumentType type, String number) {
+        var identity = registration(type, number);
+        var canonicalType = identity.canonicalType();
+        var canonicalNumber = identity.canonicalNumber();
         if (canonicalType == DocumentType.DNI && !DNI.matcher(canonicalNumber).matches()) {
             throw new IllegalArgumentException("El DNI debe contener ocho números y una letra de control");
         }
@@ -22,10 +33,7 @@ public record CustomerDocumentIdentity(DocumentType canonicalType, String canoni
         if (canonicalType != DocumentType.PASAPORTE) {
             SpanishTaxId.validate(canonicalNumber);
         }
-    }
-
-    public static CustomerDocumentIdentity validate(DocumentType type, String number) {
-        return new CustomerDocumentIdentity(type, number);
+        return identity;
     }
 
     public static DocumentType canonicalType(DocumentType type) {

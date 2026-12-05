@@ -117,8 +117,9 @@ export function PartyFormFields({
     </div>;
   const documentNumberField = <label className={invalidClass("documentNumber")}>
     <span>{t("party.field.documentNumber")}</span>
-    <input required autoFocus={autoFocusDocument} data-party-field="documentNumber" aria-invalid={errors.includes("documentNumber")}
+    <input autoFocus={autoFocusDocument} data-party-field="documentNumber" aria-label={t("party.field.documentNumber")} aria-invalid={errors.includes("documentNumber")}
       value={form.documentNumber} onChange={(event) => onChange("documentNumber", event.target.value)} />
+    <small>{t("party.field.documentOptional")}</small>
     {error("documentNumber")}
   </label>;
   const documentRow = <div className={`product-create-row product-create-row-two${documentFirst ? " party-document-row" : ""}`}>

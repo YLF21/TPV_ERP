@@ -457,6 +457,15 @@ public class ApiExceptionHandler {
                 request);
     }
 
+    @ExceptionHandler(com.tpverp.backend.document.InvoicePartyTaxIdException.class)
+    ProblemDetail invoicePartyTaxId(com.tpverp.backend.document.InvoicePartyTaxIdException exception,
+            HttpServletRequest request) {
+        var language = language(request);
+        return problem(HttpStatus.UNPROCESSABLE_CONTENT, exception.code(),
+                localizedExceptionDetail(exception.getMessage(), SystemErrorCode.VALIDATION_ERROR, language),
+                language, request);
+    }
+
     @ExceptionHandler(IllegalArgumentException.class)
     ProblemDetail invalidArgument(
             IllegalArgumentException exception,

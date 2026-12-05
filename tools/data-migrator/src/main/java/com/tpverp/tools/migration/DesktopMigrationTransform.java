@@ -219,7 +219,7 @@ public final class DesktopMigrationTransform {
                 }
                 String target = rule.path("targetField").asText();
                 old = DesktopMappingCatalog.normalize(rule.path("table").asText(), target, old);
-                if ("targetDocumentType".equals(target)) require(old != null && Set.of("DNI", "NIF", "CIF", "NIE", "PASAPORTE", "OTRO").contains(old), "FISCAL_DOCUMENT_TYPE_INVALID");
+                if ("targetDocumentType".equals(target)) require(old == null || Set.of("DNI", "NIF", "CIF", "NIE", "PASAPORTE", "OTRO").contains(old), "FISCAL_DOCUMENT_TYPE_INVALID");
                 if ("targetDocumentType".equals(target) && "proveedor".equals(rule.path("table").asText())) require(!"DNI".equals(old), "SUPPLIER_DOCUMENT_TYPE_INVALID");
                 if ("targetTaxesIncluded".equals(target)) require(old != null && Set.of("true", "false").contains(old), "PRODUCT_TAX_INCLUDED_INVALID");
                 if ("targetPriceUseMode".equals(target)) require(old != null && Set.of("NORMAL", "OFFER_PRICE").contains(old), "PRODUCT_OFFER_MODE_INVALID");

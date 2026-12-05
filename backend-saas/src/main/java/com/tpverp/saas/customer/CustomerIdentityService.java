@@ -50,12 +50,12 @@ public class CustomerIdentityService {
             throw CustomerIdentityException.invalid();
         }
         SaasInstallation installation = authenticate(request.companyId(), request.storeId(), token);
-        CustomerDocumentIdentity identity = CustomerDocumentIdentity.validate(
+        CustomerDocumentIdentity identity = CustomerDocumentIdentity.master(
                 request.documentType(), request.documentNumber());
         if (request.profile() == null) throw CustomerIdentityException.conflict();
         Profile profile = profile(request.profile());
         String profileHash = hash(profile.asMap());
-        if (request.documentType() == null || request.expectedRevision() != null && request.expectedRevision() < 0
+        if (request.expectedRevision() != null && request.expectedRevision() < 0
                 || (request.expectedCustomerId() == null) != (request.expectedRevision() == null)) {
             throw CustomerIdentityException.conflict();
         }
@@ -238,6 +238,7 @@ public class CustomerIdentityService {
     }
 
     private void claim(UUID companyId, String number, UUID customerId) {
+        if (number == null) return;
         jdbc.update("""
                 insert into saas_customer_document_claim(company_id, document_number, customer_id)
                 values (?, ?, ?) on conflict do nothing

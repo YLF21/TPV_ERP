@@ -683,7 +683,7 @@ class InvoiceJasperRendererTest {
                         "codigoPostal", "35007",
                         "ciudad", "Telde",
                         "provincia", "Las Palmas",
-                        "pais", "ES"));
+                        "pais", "ES"), null);
         var pdf = renderer.renderWithFiscalSnapshot(
                 fixture.document(), fixture.store(), fixture.company(), fixture.customer(),
                 snapshot, fiscal, null, DocumentTemplateFormat.A4).orElseThrow();
@@ -1071,7 +1071,8 @@ class InvoiceJasperRendererTest {
                         "codigoPostal", "35007",
                         "ciudad", "Telde",
                         "provincia", "Las Palmas",
-                        "pais", "ES"));
+                        "pais", "ES"),
+                new com.tpverp.backend.document.InvoiceRecipient("Destinatario original", "87654321X", null));
 
         var json = renderer.dataWithFiscalSnapshot(
                 fixture.document(), fixture.store(), fixture.company(), fixture.customer(),
@@ -1084,6 +1085,9 @@ class InvoiceJasperRendererTest {
         assertThat(json.at("/fiscal/legend").isNull()).isTrue();
         assertThat(json.at("/fiscal/testNotice").isNull()).isTrue();
         assertThat(json.at("/fiscal/formatVersion").asText()).isEqualTo("FORMATO-CONGELADO");
+        assertThat(json.at("/customer/legalName").asText()).isEqualTo("Destinatario original");
+        assertThat(json.at("/customer/taxId").asText()).isEqualTo("87654321X");
+        assertThat(json.at("/customer/details").asText()).contains("NIF: 87654321X");
         assertThat(json.at("/fiscal/generatorVersion").asText())
                 .isEqualTo("GENERADOR-CONGELADO");
         assertThat(json.at("/issuer/legalName").asText())

@@ -43,6 +43,7 @@ import {
 } from "./PaymentAllocationPanel";
 import { SaleOperationAuthorizationFields } from "./SaleOperationAuthorizationFields";
 import { SaleMutationAuthorizationDialog } from "./SaleMutationAuthorizationDialog";
+import { invoicePartyTaxIdErrorKey } from "./invoicePartyTaxIdError";
 
 type Request = <T>(path: string, options?: { method?: string; token?: string; body?: unknown }) => Promise<T>;
 type PaymentMethods = {
@@ -95,6 +96,7 @@ type Props = {
   printDocument?: typeof printPendingCommercialDocument;
   printMode?: SalePrintMode;
   onCancel: () => void;
+  onEditFiscalCustomer?: () => void;
   onSuccess: (
     result: PendingSaleResult,
     retryPrint?: () => Promise<unknown>,
@@ -150,6 +152,7 @@ export function CustomerPendingSaleDialog({
   printDocument = printPendingCommercialDocument,
   printMode = "DEFAULT",
   onCancel,
+  onEditFiscalCustomer,
   onSuccess,
   endpointBase = "/pos/customer-pending-sales",
   sourceDocumentId,
@@ -202,6 +205,7 @@ export function CustomerPendingSaleDialog({
   const [payments, setPayments] = useState<PendingPaymentAllocation[]>(recovery?.payments ?? []);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const [fiscalIdentityError, setFiscalIdentityError] = useState(false);
   const [cashOpen, setCashOpen] = useState(false);
   const [cashAmountCents, setCashAmountCents] = useState(0);
   const [manualCardOpen, setManualCardOpen] = useState(false);
@@ -494,7 +498,7 @@ export function CustomerPendingSaleDialog({
       return;
     }
     standardConfirmAttemptRef.current = null;
-    setSubmitting(true); setError("");
+    setSubmitting(true); setError(""); setFiscalIdentityError(false);
     try {
       const completionDraft = completionModeOverride
         ? { ...draft, completionMode: completionModeOverride }
@@ -606,7 +610,9 @@ export function CustomerPendingSaleDialog({
         catch { /* The failed request is still definitive; storage will be discarded on next entry. */ }
         setCreateDurable(false);
       }
-      setError(failure instanceof Error ? failure.message : t("pendingSale.createError"));
+      const taxIdError = invoicePartyTaxIdErrorKey(failure);
+      setFiscalIdentityError(Boolean(taxIdError));
+      setError(taxIdError ? t(taxIdError) : failure instanceof Error ? failure.message : t("pendingSale.createError"));
     } finally {
       clearOperationCredentials();
       setSubmitting(false);
@@ -1078,6 +1084,9 @@ export function CustomerPendingSaleDialog({
         closeDisabled={hasCardEffect}
         busy={submitting || quoteLoading || queryingOperationId !== null}
         error={standardError}
+        errorAction={fiscalIdentityError && onEditFiscalCustomer ? <button type="button"
+          className="erp-dialog-action-confirm" onClick={onEditFiscalCustomer}>
+          {t("party.invoiceTaxId.editCustomer")}</button> : undefined}
         allowAdd={!disabled && !submitting && !quoteLoading && quoteReady
           && !uncertain && !cardFinalFailure && !createDurable && summary.pendingCents > 0}
         onAdd={addStandardPayment}
@@ -1371,6 +1380,8 @@ export function CustomerPendingSaleDialog({
       </div>}
       {transferOpen && <fieldset aria-label={t("receivables.payment.transfer")} disabled={createDurable}><legend>{t("receivables.payment.transfer")}</legend><label>{t("receivables.payment.amount")}<input aria-label={t("pendingSale.transferAmount")} inputMode="decimal" value={transferAmount} onChange={(event) => setTransferAmount(event.target.value)} /></label><label>{t("receivables.payment.transferReference")}<input value={transferReference} onChange={(event) => setTransferReference(event.target.value)} /></label><button type="button" className="erp-dialog-action-confirm" onClick={saveTransfer}>{t("pendingSale.saveTransfer")}</button><button type="button" className="erp-dialog-action-cancel" onClick={() => setTransferOpen(false)}>{t("pendingSale.cancelTransfer")}</button></fieldset>}
       {error && <p className="sale-action-error" role="alert">{error}</p>}
+      {fiscalIdentityError && onEditFiscalCustomer && <button type="button" className="erp-dialog-action-confirm"
+        onClick={onEditFiscalCustomer}>{t("party.invoiceTaxId.editCustomer")}</button>}
       <footer className="pending-sale-footer erp-dialog-actions-row"><DialogDismissButton type="button" className="pending-sale-cancel-button erp-dialog-action-cancel erp-dialog-dismiss" disabled={submitting || hasCardEffect || createDurable} onClick={cancelPendingSale}>{t("common.cancel")}</DialogDismissButton><button type="button" className="pending-sale-confirm-button erp-dialog-action-confirm" aria-label={createDurable && !submitting ? `${t("pendingSale.retryCreate")} · ${confirmLabel ?? t("pendingSale.confirm")}` : undefined} disabled={disabled || submitting || quoteLoading || !quoteReady || uncertain || cardFinalFailure || summary.pendingCents < 0 || (requireFullPayment && summary.pendingCents !== 0) || !draft.dueDate || creditConfirmationBlocked} onClick={() => void confirm()}>{submitting ? t("pendingSale.creating") : createDurable ? t("pendingSale.retryCreate") : confirmLabel ?? t("pendingSale.confirm")}</button></footer>
     </section>
     {cashOpen && <CashPaymentDialog totalCents={cashAmountCents} submitting={false} error="" initialMode="touch" onCancel={() => setCashOpen(false)} onConfirm={(receivedCents) => { if (createDurable) return; const amountCents = cashAmountCents; setPayments((current) => [...current, { id: uuid(), kind: "CASH", methodId: resolvedMethods.cash!, amountCents, deliveredCents: receivedCents, changeCents: receivedCents - amountCents, status: "APPROVED" }]); setAllocationAmount(""); setCashOpen(false); }} />}

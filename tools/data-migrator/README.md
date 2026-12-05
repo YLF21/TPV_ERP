@@ -211,7 +211,7 @@ java -jar ..\tools\data-migrator\target\migracion-datos.jar `
 La conexión utiliza una transacción PostgreSQL `READ ONLY`. Además obtiene un
 bloqueo local y un bloqueo advisory exclusivo, y rechaza el destino cuando:
 
-- Flyway no está exactamente en V309 o contiene migraciones fallidas;
+- Flyway no está exactamente en V310 o contiene migraciones fallidas;
 - faltan columnas, índices, funciones o triggers de integración en las tablas existentes;
 - no existe exactamente una instalación inicializada;
 - la pareja empresa-tienda indicada no existe o la tienda no utiliza EUR;
@@ -226,7 +226,7 @@ credenciales ni valores de las filas. La empresa y la tienda se utilizan para
 las consultas, pero sus UUID tampoco se escriben en el informe.
 
 La política conservadora bloquea la preparación antes de crear el dump cuando
-encuentra terceros sin identificador fiscal, identificadores fiscales repetidos,
+encuentra identificadores fiscales informados repetidos,
 identificadores de producto compartidos entre productos o números únicos de vale
 inválidos o duplicados. Los localizadores de vales no son códigos de canje. Solo devuelve códigos y
 conteos agregados. Nunca selecciona arbitrariamente una fila ni inventa datos
@@ -365,3 +365,21 @@ reconciliación materializada. No agrega tablas persistentes a la aplicación:
 reutiliza los datos operativos y documentales existentes y guarda el comprobante
 de carga en la tienda. Consulte DESKTOP.md para el alcance, exclusiones y límites
 vigentes; compilar el paquete no acredita una importación completa de una copia real.
+
+
+**Alta operativa con datos fiscales pendientes (V310).** Clientes y proveedores se
+crean por defecto aunque falte el NIF o contenga errores. No se comprueba su formato
+ni el último carácter durante la migración. Un número informado sin tipo conserva
+el número y deja el tipo sin asignar. Ausencias y marcadores formados solo por espacios
+y guiones se guardan como SQL NULL en ambos campos; nunca como cadenas vacías o NIF
+ficticios. Las fichas sin número o con el mismo nombre no se fusionan. Los números
+informados repetidos requieren decidir explícitamente: corregir, retirar el número
+o unir las fuentes que sean del mismo titular. Las decisiones guardadas de omisión,
+solo histórico y fusión se mantienen. El original se conserva en la copia, su huella
+por correspondencia y las observaciones de la ficha/dirección importada.
+
+Cada cliente operativo creado encola su UUID una sola vez en `customer_identity_queue`,
+dentro de la misma transacción; histórico y omisiones no encolan clientes. El migrador
+no contacta con SaaS. El backend procesa la cola al activar la sincronización de la
+instalación; los clones de prueba deben mantener `tpv.sync.worker-enabled=false`.
+La conciliación, rollback y reintento conservan las relaciones, saldos y códigos C-/S-.

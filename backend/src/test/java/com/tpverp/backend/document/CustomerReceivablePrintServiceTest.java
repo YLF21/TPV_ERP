@@ -249,7 +249,7 @@ class CustomerReceivablePrintServiceTest {
                         "codigoPostal", "35007",
                         "ciudad", "Telde",
                         "provincia", "Las Palmas",
-                        "pais", "ES"));
+                        "pais", "ES"), null);
         when(fiscalQr.resolveForPrint(document.getId())).thenReturn(Optional.of(fiscalData));
         when(qrImages.png(qrUrl, 240)).thenReturn(
                 new com.tpverp.backend.verifactu.FiscalQrImage(

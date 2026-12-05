@@ -10,6 +10,7 @@ const { apiRequest } = vi.hoisted(() => ({ apiRequest: vi.fn() }));
 
 vi.mock("../api/client", () => ({
   apiRequest,
+  apiProblemCode: (error: { problem?: { code?: string } } | null) => error?.problem?.code,
   ApiError: class ApiError extends Error {
     constructor(message: string, readonly status: number) {
       super(message);

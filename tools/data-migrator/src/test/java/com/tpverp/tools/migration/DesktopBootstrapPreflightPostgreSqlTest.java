@@ -9,22 +9,34 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class DesktopBootstrapPreflightPostgreSqlTest {
+    @Test void rejectsAnOldSchemaOrAReintroducedNotNullConstraint() throws Exception {
+        try (var database = new DesktopImportPostgreSqlTestSupport("309"); var connection = database.connection()) {
+            var inspector = new com.tpverp.tools.migration.postgres.TargetDatabaseInspector();
+            assertTrue(inspector.inspect(connection, UUID.randomUUID(), UUID.randomUUID(), 310).missingRequiredObjects() >= 5);
+        }
+        try (var database = new DesktopImportPostgreSqlTestSupport(); var connection = database.connection()) {
+            var inspector = new com.tpverp.tools.migration.postgres.TargetDatabaseInspector();
+            update(connection, "alter table cliente alter column tipo_documento set not null");
+            assertEquals(1, inspector.inspect(connection, UUID.randomUUID(), UUID.randomUUID(), 310).missingRequiredObjects());
+        }
+    }
+
     @Test void rejectsDisabledOrWrongTableProtectionTriggers() throws Exception {
         try (var database = new DesktopImportPostgreSqlTestSupport(); var connection = database.connection()) {
             UUID company = UUID.randomUUID(), store = UUID.randomUUID();
             DesktopImportPostgreSqlTest.initializeStore(connection, company, store);
             var inspector = new com.tpverp.tools.migration.postgres.TargetDatabaseInspector();
-            assertEquals(0, inspector.inspect(connection, company, store, 309).missingRequiredObjects());
+            assertEquals(0, inspector.inspect(connection, company, store, 310).missingRequiredObjects());
             update(connection, "alter table documento disable trigger documento_historico_inmutable");
-            assertEquals(1, inspector.inspect(connection, company, store, 309).missingRequiredObjects());
+            assertEquals(1, inspector.inspect(connection, company, store, 310).missingRequiredObjects());
             update(connection, "alter table documento enable trigger documento_historico_inmutable");
-            assertEquals(0, inspector.inspect(connection, company, store, 309).missingRequiredObjects());
+            assertEquals(0, inspector.inspect(connection, company, store, 310).missingRequiredObjects());
             update(connection, "alter trigger documento_historico_inmutable on documento rename to protection_renamed_for_test");
             update(connection, """
                     create trigger documento_historico_inmutable before update on tienda
                     for each row execute function proteger_documento_historico()
                     """);
-            assertEquals(1, inspector.inspect(connection, company, store, 309).missingRequiredObjects());
+            assertEquals(1, inspector.inspect(connection, company, store, 310).missingRequiredObjects());
         }
     }
 

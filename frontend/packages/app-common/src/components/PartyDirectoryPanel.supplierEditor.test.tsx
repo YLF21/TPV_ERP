@@ -133,14 +133,15 @@ describe("Venta supplier editor", () => {
     expect(request.mock.calls.some(([, options]) => options?.method === "PUT")).toBe(false);
   });
 
-  it("starts a new supplier with document fields before names and focuses the document number", async () => {
+  it("starts a new supplier with document fields before names and focuses the required name", async () => {
     await openDirectory();
     fireEvent.click(screen.getByRole("button", { name: "Nuevo proveedor F8" }));
     const dialog = screen.getByRole("dialog");
     const documentNumber = within(dialog).getByLabelText("Número de documento");
     const legalName = within(dialog).getByLabelText("Razón social");
     const tradeName = within(dialog).getByLabelText("Nombre comercial");
-    expect(documentNumber).toHaveFocus();
+    expect(legalName).toHaveFocus();
+    expect(documentNumber).not.toBeRequired();
     expect(documentNumber.compareDocumentPosition(legalName) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(documentNumber.compareDocumentPosition(tradeName) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(dialog).getByRole("button", { name: "Tipo de documento" })).toHaveTextContent("NIF");

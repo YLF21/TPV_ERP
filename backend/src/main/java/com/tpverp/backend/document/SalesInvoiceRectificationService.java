@@ -1,6 +1,7 @@
 package com.tpverp.backend.document;
 
 import com.tpverp.backend.organization.CurrentOrganization;
+import com.tpverp.backend.party.CustomerRepository;
 import com.tpverp.backend.terminal.CurrentTerminal;
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -25,6 +26,7 @@ public class SalesInvoiceRectificationService {
     private final SalesInvoiceRectificationRepository rectifications;
     private final DocumentRelationRepository relations;
     private final CurrentOrganization organization;
+    private final CustomerRepository customers;
     private final CurrentTerminal currentTerminal;
     private final DocumentOperationalEventRecorder operationalEvents;
     private final Clock clock;
@@ -34,6 +36,7 @@ public class SalesInvoiceRectificationService {
             SalesInvoiceRectificationRepository rectifications,
             DocumentRelationRepository relations,
             CurrentOrganization organization,
+            CustomerRepository customers,
             CurrentTerminal currentTerminal,
             DocumentOperationalEventRecorder operationalEvents,
             Clock clock) {
@@ -41,6 +44,7 @@ public class SalesInvoiceRectificationService {
         this.rectifications = rectifications;
         this.relations = relations;
         this.organization = organization;
+        this.customers = customers;
         this.currentTerminal = currentTerminal;
         this.operationalEvents = operationalEvents;
         this.clock = clock;
@@ -69,6 +73,7 @@ public class SalesInvoiceRectificationService {
             Authentication authentication) {
         var original = lockedDocument(originalDocumentId);
         requireEligibleOriginal(original);
+        InvoicePartyTaxId.requireCustomer(customers, organization.currentCompany().getId(), original.getClienteId());
         var prepared = prepare(original, request, authentication);
         var draft = prepared.document();
         var metadata = prepared.metadata();

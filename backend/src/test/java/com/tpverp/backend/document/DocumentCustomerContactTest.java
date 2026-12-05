@@ -76,7 +76,7 @@ class DocumentCustomerContactTest {
         var fiscal = new FiscalSnapshotFactory().create(d, "B12345674", FiscalRecordOperation.ALTA, FiscalDocumentType.F2, customer);
         var fiscalCustomer = (Map<?, ?>) fiscal.get("cliente");
         assertThat(((Map<?, ?>) fiscalCustomer.get("direccion")).get("calle")).isEqualTo("Calle Elegida 2");
-        var printed = CustomerReceivablePrintService.FiscalParty.from(d, customer);
+        var printed = CustomerReceivablePrintService.FiscalParty.from(d, customer, null);
         assertThat(printed.address().line1()).isEqualTo("Calle Elegida 2");
         assertThat(printed.phone()).isEqualTo("222");
         assertThat(customer.getFiscalAddress().getAddress()).isEqualTo("Nueva predeterminada");

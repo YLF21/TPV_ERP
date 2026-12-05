@@ -56,14 +56,14 @@ public record ConservativeMigrationPolicyReport(
 
     static MigrationPolicySeverity expectedSeverity(MigrationPolicyFindingCode code) {
         return switch (code) {
-            case CUSTOMER_FISCAL_IDENTIFIER_MISSING,
-                    CUSTOMER_FISCAL_IDENTIFIER_DUPLICATE,
-                    SUPPLIER_FISCAL_IDENTIFIER_MISSING,
+            case CUSTOMER_FISCAL_IDENTIFIER_DUPLICATE,
                     SUPPLIER_FISCAL_IDENTIFIER_DUPLICATE,
                     PRODUCT_IDENTIFIER_COLLISION,
                     VOUCHER_DOCUMENT_NUMBER_INVALID,
                     VOUCHER_DOCUMENT_NUMBER_DUPLICATE -> MigrationPolicySeverity.BLOCKING;
-            case ORPHAN_STOCK_EXCLUDED,
+            case CUSTOMER_FISCAL_IDENTIFIER_MISSING,
+                    SUPPLIER_FISCAL_IDENTIFIER_MISSING,
+                    ORPHAN_STOCK_EXCLUDED,
                     NEGATIVE_STOCK_PRESERVED,
                     PRODUCT_PRICE_CENT_ROUNDING,
                     REDUNDANT_BARCODE_OMITTED,

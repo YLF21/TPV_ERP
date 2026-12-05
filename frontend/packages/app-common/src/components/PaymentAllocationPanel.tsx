@@ -1,6 +1,6 @@
 import { WindowCloseButton } from "./WindowCloseButton";
 import { DialogDismissButton } from "./DialogDismissButton";
-import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { ArrowElbowDownLeft, Backspace } from "@phosphor-icons/react";
 import { ApiError } from "../api/client";
 import { createTranslator } from "../i18n/LocalizedMessages";
@@ -113,6 +113,7 @@ type Props = {
   allowAdd?: boolean;
   busy?: boolean;
   error?: string;
+  errorAction?: ReactNode;
 };
 
 const localeName: Record<LocaleCode, string> = { es: "es-ES", en: "en-US", zh: "zh-CN" };
@@ -277,6 +278,7 @@ export function PaymentAllocationPanel({
   allowAdd = true,
   busy = false,
   error = "",
+  errorAction,
 }: Props) {
   const t = createTranslator(locale);
   const copy = labels[locale];
@@ -1088,6 +1090,7 @@ export function PaymentAllocationPanel({
           </div>
 
           {(validation || error) && <p className="sale-checkout-error" role="alert">{validation || error}</p>}
+          {error && errorAction}
           {compensationRequired && <p className="sale-checkout-error" role="alert">{t("payment.split.compensationRequired")}</p>}
 
           {touchTextKeyboardActive && <div id={`${touchKeyboardId}-text`} className="sale-checkout-text-keyboard" hidden={!touchKeyboardOpen}>

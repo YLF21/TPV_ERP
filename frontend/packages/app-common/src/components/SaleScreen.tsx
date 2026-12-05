@@ -108,6 +108,7 @@ import { SaleProductConsultationDialog } from "./SaleProductConsultationDialog";
 import { SalePriceConsultationDialog } from "./SalePriceConsultationDialog";
 import { SaleProductSalesHistoryDialog } from "./SaleProductSalesHistoryDialog";
 import { SaleCustomerCreateDialog, canCreateSaleCustomer } from "./SaleCustomerCreateDialog";
+import { SaleCustomerEditDialog } from "./SaleCustomerEditDialog";
 import { SaleCustomerAddressDialog } from "./SaleCustomerAddressDialog";
 import type { CustomerContactAddress } from "./customerContactAddresses";
 import type { SaleCustomerSortColumn } from "./SaleCustomerList";
@@ -1847,6 +1848,7 @@ function SaleScreenContent({
   const [customerError, setCustomerError] = useState(false);
   const [customerCreateOpen, setCustomerCreateOpen] = useState(false);
   const [customerEditId, setCustomerEditId] = useState<string | null>(null);
+  const [pendingFiscalCustomerEditId, setPendingFiscalCustomerEditId] = useState<string | null>(null);
   const [customerAddressChoice, setCustomerAddressChoice] = useState<SaleCustomer | null>(null);
   const [customerReceivablesOpen, setCustomerReceivablesOpen] = useState<SaleCustomer | null>(null);
   const [selectedCustomer, setSelectedCustomer] = useState<SaleCustomer | null>(savedTicket?.selectedCustomer ?? null);
@@ -6266,6 +6268,8 @@ function SaleScreenContent({
               createPendingAuthorization={createPendingAuthorization}
               creditOverrideAuthorization={creditOverrideAuthorization}
               onCash={() => void openCashDialog()}
+              onEditFiscalCustomer={selectedCustomer && saleCustomerEditAllowed
+                ? () => setPendingFiscalCustomerEditId(selectedCustomer.id) : undefined}
               onPending={openPendingSale}
               onDiscount={currentEconomicLines.length > 0
                 ? setCheckoutDiscountCents
@@ -6468,6 +6472,7 @@ function SaleScreenContent({
         cardPaymentMode={pendingCardPaymentMode}
         saleMutationAuthorizations={saleMutationAuthorizations}
         disabled={paymentLocked}
+        onEditFiscalCustomer={saleCustomerEditAllowed ? () => setPendingFiscalCustomerEditId(selectedCustomer?.id ?? pendingDraft.customerId) : undefined}
         onPersistRecovery={(envelope: PendingSaleRecoveryEnvelope) => {
           savePendingSaleRecovery(localStorage, envelope);
           setPendingRecovery({ status: "valid", envelope });
@@ -6492,6 +6497,14 @@ function SaleScreenContent({
           setVerifactuRefreshSignal((current) => current + 1);
         }}
       />}
+
+      {pendingFiscalCustomerEditId && <SaleCustomerEditDialog locale={locale} session={session}
+        customerId={pendingFiscalCustomerEditId} onCancel={() => setPendingFiscalCustomerEditId(null)}
+        onCreated={(updated) => {
+          setSelectedCustomer(current => current?.id === updated.id ? { ...current, clientId: updated.clientId,
+            fiscalName: updated.fiscalName, documentNumber: updated.documentNumber } : current);
+          setPendingFiscalCustomerEditId(null);
+        }} />}
 
       {pendingRecovery.status === "blocked" && <div className="sale-action-overlay pending-sale-overlay" role="presentation">
         <section ref={blockedRecoveryDialogRef} className="customer-pending-sale-dialog" role="dialog" aria-modal="true" aria-labelledby="pending-recovery-blocked-title">
@@ -7186,6 +7199,7 @@ function SaleScreenContent({
       {ticketInvoiceOpen && (
         <SaleTicketInvoiceDialog
           token={session.accessToken}
+          session={session}
           locale={locale}
           terminalContext={terminalContext}
           currentUsername={session.username}

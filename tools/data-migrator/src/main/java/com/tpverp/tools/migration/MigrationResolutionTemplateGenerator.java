@@ -21,7 +21,11 @@ import java.util.Set;
 /** Extracts only conflicts that require a technician decision. */
 public final class MigrationResolutionTemplateGenerator {
 
+    private boolean includeMissing;
     public MigrationResolutionTemplateGenerator() {}
+    static MigrationResolutionTemplateGenerator legacyInventory() {
+        var result = new MigrationResolutionTemplateGenerator(); result.includeMissing = true; return result;
+    }
     /** Kept for callers using the old inventory constructor; voucher decisions no longer exist. */
     public MigrationResolutionTemplateGenerator(boolean ignoredIncludeInactiveVouchers) {}
     static MigrationResolutionTemplateGenerator desktop() { return new MigrationResolutionTemplateGenerator(); }
@@ -33,10 +37,19 @@ public final class MigrationResolutionTemplateGenerator {
         return generate(sourceSha256, consumer -> new LegacyArchiveTableReader().read(source, TABLES, consumer));
     }
 
+    MigrationResolutionTemplate generateIncludingMissing(Path source, String sourceSha256) {
+        return generateIncludingMissing(sourceSha256, consumer -> new LegacyArchiveTableReader().read(source, TABLES, consumer));
+    }
+
+    MigrationResolutionTemplate generateIncludingMissing(String sourceSha256,
+            java.util.function.Consumer<java.util.function.Consumer<LegacyBackupRow>> rows) {
+        return legacyInventory().generate(sourceSha256, rows);
+    }
+
     MigrationResolutionTemplate generate(String sourceSha256,
             java.util.function.Consumer<java.util.function.Consumer<LegacyBackupRow>> rows) {
         String sourceHash = normalizedHash(sourceSha256);
-        var inventory = new Inventory(sourceHash);
+        var inventory = new Inventory(sourceHash, includeMissing);
         rows.accept(row -> { if (TABLES.contains(row.table())) inventory.accept(row); });
         return inventory.template();
     }
@@ -44,11 +57,13 @@ public final class MigrationResolutionTemplateGenerator {
     private static final class Inventory {
 
         private final String sourceHash;
+        private final boolean includeMissing;
         private final List<PartyDraft> customers = new ArrayList<>();
         private final List<PartyDraft> suppliers = new ArrayList<>();
         private final List<ProductDraft> products = new ArrayList<>();
 
-        private Inventory(String sourceHash) {
+        private Inventory(String sourceHash, boolean includeMissing) {
+            this.includeMissing = includeMissing;
             this.sourceHash = sourceHash;
         }
 
@@ -56,10 +71,10 @@ public final class MigrationResolutionTemplateGenerator {
             switch (row.table()) {
                 case "cliente" -> customers.add(party(
                         LegacyMasterRowMappers.customer(row),
-                        MigrationResolutionTemplate.PartyKind.CUSTOMER));
+                        MigrationResolutionTemplate.PartyKind.CUSTOMER, includeMissing));
                 case "proveedor" -> suppliers.add(party(
                         LegacyMasterRowMappers.supplier(row),
-                        MigrationResolutionTemplate.PartyKind.SUPPLIER));
+                        MigrationResolutionTemplate.PartyKind.SUPPLIER, includeMissing));
                 case "articulo" -> products.add(product(LegacyMasterRowMappers.product(row)));
                 default -> throw new IllegalArgumentException("RESOLUTION_ENTITY_INVALID");
             }
@@ -91,8 +106,8 @@ public final class MigrationResolutionTemplateGenerator {
                     .map(MigrationResolutionTemplateGenerator::key)
                     .forEach(value -> occurrences.merge(value, 1L, Long::sum));
             return sourceParties.stream()
-                    .filter(party -> party.currentDocumentNumber() == null
-                            || occurrences.get(key(party.currentDocumentNumber())) > 1)
+                    .filter(party -> party.currentDocumentNumber() == null ? includeMissing
+                            : occurrences.get(key(party.currentDocumentNumber())) > 1)
                     .map(party -> new MigrationResolutionTemplate.PartyConflict(
                             token(sourceHash, "PARTY", party.kind().name(), party.sourceId(),
                                     nullable(party.currentDocumentNumber())),
@@ -145,22 +160,24 @@ public final class MigrationResolutionTemplateGenerator {
 
     private static PartyDraft party(
             LegacyCustomer party,
-            MigrationResolutionTemplate.PartyKind kind) {
+            MigrationResolutionTemplate.PartyKind kind, boolean legacy) {
         return new PartyDraft(
                 kind,
                 party.id(),
                 displayName(party.spanishName(), party.chineseName(), party.id()),
-                party.fiscalIdentifier().or(() -> party.vatIdentifier()).orElse(null));
+                legacy ? party.fiscalIdentifier().or(() -> party.vatIdentifier()).orElse(null)
+                        : DesktopPartyDocument.number(Map.of("CIF", party.fiscalIdentifier().orElse(""), "NumeroIVA", party.vatIdentifier().orElse(""))));
     }
 
     private static PartyDraft party(
             LegacySupplier party,
-            MigrationResolutionTemplate.PartyKind kind) {
+            MigrationResolutionTemplate.PartyKind kind, boolean legacy) {
         return new PartyDraft(
                 kind,
                 party.id(),
                 displayName(party.spanishName(), party.chineseName(), party.id()),
-                party.fiscalIdentifier().or(() -> party.vatIdentifier()).orElse(null));
+                legacy ? party.fiscalIdentifier().or(() -> party.vatIdentifier()).orElse(null)
+                        : DesktopPartyDocument.number(Map.of("CIF", party.fiscalIdentifier().orElse(""), "NumeroIVA", party.vatIdentifier().orElse(""))));
     }
 
     private static ProductDraft product(LegacyProduct product) {

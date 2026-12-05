@@ -88,7 +88,7 @@ export function MastersView({
     setBusy(true);
     try {
       if (mode === "customers") {
-        await api.createErpCustomer(credentials, companyId, partyForm);
+        await api.createErpCustomer(credentials, companyId, { ...partyForm, code: undefined });
         setPartyForm({ code: "", name: "", taxId: "", documentType: "NIF", email: "", phone: "" });
       } else if (mode === "products") {
         await api.createErpProduct(credentials, companyId, productForm);
@@ -180,10 +180,10 @@ export function MastersView({
             </>
           ) : (
             <>
-              <Input label={t("code")} value={partyForm.code} onChange={(code) => setPartyForm({ ...partyForm, code })} required />
+              {mode === "suppliers" && <Input label={t("code")} value={partyForm.code} onChange={(code) => setPartyForm({ ...partyForm, code })} required />}
               <Input label={t("name")} value={partyForm.name} onChange={(name) => setPartyForm({ ...partyForm, name })} required />
               {mode === "customers" && <label>{l("documentType")}<select value={partyForm.documentType} onChange={e => setPartyForm({ ...partyForm, documentType: e.target.value })}>{["NIF", "DNI", "NIE", "PASAPORTE"].map(type => <option key={type}>{type}</option>)}</select></label>}
-              <Input required={mode === "customers"} label={t("taxId")} value={partyForm.taxId} onChange={(taxId) => setPartyForm({ ...partyForm, taxId })} />
+              <Input label={t("taxId")} value={partyForm.taxId} onChange={(taxId) => setPartyForm({ ...partyForm, taxId })} />
               <Input label={t("email")} value={partyForm.email} onChange={(email) => setPartyForm({ ...partyForm, email })} />
               <Input label={t("phone")} value={partyForm.phone} onChange={(phone) => setPartyForm({ ...partyForm, phone })} />
             </>

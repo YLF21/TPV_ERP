@@ -53,6 +53,7 @@ public final class DesktopMasterImportWriter {
     private final Map<UUID, UUID> customerMembers = new HashMap<>();
     private final Map<String, UUID> supplierContacts = new HashMap<>();
     private final Set<UUID> suppliersWithContact = new java.util.HashSet<>();
+    private final Set<String> writtenDocuments = new java.util.HashSet<>();
     private final Set<UUID> writtenParties = new java.util.HashSet<>();
     private final String storeCode;
     private final ZoneId timezone;
@@ -311,13 +312,18 @@ public final class DesktopMasterImportWriter {
         if (resolved != null && review == null) require(DesktopMigrationSession.fiscalResolutionConflicts(value,
                 resolved.path("resolvedDocumentType").asText(), resolved.path("resolvedDocumentNumber").asText()).isEmpty(), "MAPPING_RESOLUTION_CONFLICT");
         String type = resolved == null ? text(value, "targetDocumentType") : resolved.path("resolvedDocumentType").asText();
-        String document = resolved == null ? first(value, "targetDocumentNumber", "CIF", "NumeroIVA") : resolved.path("resolvedDocumentNumber").asText();
+        String document = resolved == null ? DesktopPartyDocument.number(value) : resolved.path("resolvedDocumentNumber").asText();
         if (review != null) { type = review.documentType(); document = review.documentNumber(); }
         String legalName = review == null ? name(value) : review.legalName();
-        require(type != null && !type.isBlank(), "FISCAL_DOCUMENT_TYPE_REQUIRED");
-        type = normal(type); document = normal(document);
-        require(Set.of("NIF", "CIF", "NIE", "PASAPORTE", "OTRO").contains(type) || (customer && "DNI".equals(type)), "FISCAL_DOCUMENT_TYPE_INVALID");
-        require(document != null && !document.isBlank(), "FISCAL_DOCUMENT_NUMBER_REQUIRED");
+        document = DesktopPartyDocument.nullable(document);
+        type = document == null ? null : DesktopPartyDocument.nullable(type);
+        require(DesktopPartyDocument.storable(customer ? "cliente" : "proveedor", type, document), "FISCAL_DOCUMENT_INVALID");
+        if (document != null) {
+            String key = customer ? DesktopMigrationSession.customerDocumentKey(document)
+                    : java.util.Objects.toString(type, "") + ":" + document.toUpperCase(Locale.ROOT);
+            require(writtenDocuments.add((customer ? "cliente:" : "proveedor:") + key),
+                    customer ? "CUSTOMER_DOCUMENT_COLLISION" : "SUPPLIER_DOCUMENT_COLLISION");
+        }
         String country = customer ? partySafety.customerCountry(row.sourceRowId()) : partySafety.defaultCountry(row.sourceRowId());
         String notes = partySafety.defaultNotes(row.sourceRowId());
         if (customer) {
@@ -331,6 +337,8 @@ public final class DesktopMasterImportWriter {
                     mappedText(value, "targetAddress", "Domicilio"), mappedText(value, "targetPostalCode", "CodigoPostal"), mappedText(value, "targetCity", "Poblacion"), mappedText(value, "targetProvince", "Provincia"),
                     normal(country), mappedText(value, "targetPhone", "Telefono"), mappedText(value, "targetEmail", "Email"), notes,
                     number(value, "Descuento", 2), !flag(value, "Bloqueado"), date(value, "Cumpleano"), positiveOrNull(value, "MaxSobregiro", 2));
+            update("insert into customer_identity_queue(customer_id,company_id,store_id) values (?,?,?)",
+                    target, company, store);
         } else {
             String code = "S-" + String.format(Locale.ROOT, "%06d", nextCounter(company, "SUPPLIER"));
             update("""

@@ -507,7 +507,10 @@ class DocumentServiceTest {
         var original = new CommercialDocument(
                 store.getId(), UUID.randomUUID(), CommercialDocumentType.FACTURA_VENTA,
                 LocalDate.now(), user.getId(), BigDecimal.ZERO, true);
-        original.setParties(UUID.randomUUID(), null, null);
+        var customer = completeCustomer();
+        original.setParties(customer.getId(), null, null);
+        when(customerRepository.findByIdAndCompanyId(customer.getId(), store.getEmpresa().getId()))
+                .thenReturn(Optional.of(customer));
         var sourceLine = new DocumentLine(
                 original, UUID.randomUUID(), 1, BigDecimal.ONE,
                 "P-FV", "Producto facturado", "VENTA",
@@ -622,6 +625,9 @@ class DocumentServiceTest {
 
     @Test
     void salesInvoiceGlobalDiscountIsMaterializedOnlyOverEligibleLines() {
+        var customer = completeCustomer();
+        when(customerRepository.findByIdAndCompanyId(customer.getId(), store.getEmpresa().getId()))
+                .thenReturn(Optional.of(customer));
         var eligibleId = UUID.randomUUID();
         var protectedId = UUID.randomUUID();
         var eligible = product(eligibleId, DiscountType.NORMAL);
@@ -635,7 +641,7 @@ class DocumentServiceTest {
         when(documentRepository.save(any())).thenAnswer(call -> call.getArgument(0));
         var base = command(CommercialDocumentType.FACTURA_VENTA, List.of(
                 line(eligibleId, "P-1", "Elegible", new BigDecimal("10.00")),
-                line(protectedId, "P-2", "Protegido", new BigDecimal("100.00"))));
+                line(protectedId, "P-2", "Protegido", new BigDecimal("100.00"))), customer.getId());
         var command = new DocumentCommand(
                 base.almacenId(), base.tipo(), base.fecha(), base.clienteId(),
                 base.proveedorId(), base.numeroExterno(), new BigDecimal("10.00"),
@@ -2155,7 +2161,7 @@ class DocumentServiceTest {
     }
 
     @Test
-    void convertsConfirmedPaidTicketToSettledInvoiceWithoutDuplicatingPayments() {
+    void convertsConfirmedPaidTicketAfterCorrectingCustomerTaxIdWithoutDuplicatingPayments() {
         var ticket = draft(CommercialDocumentType.TICKET);
         addFullCashPayment(ticket);
         ticket.confirm("001-260608-00001", UUID.randomUUID(), NOW, true);
@@ -2170,6 +2176,17 @@ class DocumentServiceTest {
                 store.getId(), "FV", "2026")).thenReturn(Optional.empty());
         when(documentRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(currentOrganization.currentUser(any())).thenReturn(user);
+
+        var fiscalAddress = customer.getFiscalAddress();
+        customer.update("Cliente", null, null, fiscalAddress, null, null, null, CustomerRate.VENTA, BigDecimal.ZERO);
+        assertThatThrownBy(() -> service.convertTicketToInvoice(ticket.getId(), customer.getId(),
+                "SUPERVISOR", "secret", authentication()))
+                .isInstanceOf(InvoicePartyTaxIdException.class)
+                .hasMessage("message.invoice.party_tax_id_required");
+        verify(documentRepository, never()).save(any());
+        verify(relationRepository, never()).save(any());
+        customer.update("Cliente", DocumentType.NIF, "12345678Z", fiscalAddress,
+                null, null, null, CustomerRate.VENTA, BigDecimal.ZERO);
 
         var invoice = service.convertTicketToInvoice(
                 ticket.getId(),
@@ -2788,6 +2805,20 @@ class DocumentServiceTest {
                 authentication());
         assertThat(paid.getEstado()).isEqualTo(DocumentStatus.PAGADO);
         verify(controlAlerts, times(3)).detectConfirmedDocument(any(), any(), eq(terminalId), any());
+    }
+
+    @Test
+    void invoiceDraftRejectsIncorrectControlCharacterBeforeSaving() {
+        var customer = new Customer(store.getEmpresa(), "Cliente", DocumentType.NIF, "12345678A",
+                new FiscalAddress("Calle 1", "35001", "Las Palmas", "Las Palmas", "ES"),
+                null, null, null, CustomerRate.VENTA, BigDecimal.ZERO);
+        when(customerRepository.findByIdAndCompanyId(customer.getId(), store.getEmpresa().getId()))
+                .thenReturn(Optional.of(customer));
+        assertThatThrownBy(() -> service.createInvoice(
+                command(CommercialDocumentType.FACTURA_VENTA, lines(), customer.getId()), authentication()))
+                .isInstanceOfSatisfying(InvoicePartyTaxIdException.class,
+                        ex -> assertThat(ex.code()).isEqualTo("INVOICE_PARTY_TAX_ID_INVALID"));
+        verify(documentRepository, never()).save(any());
     }
 
     @Test

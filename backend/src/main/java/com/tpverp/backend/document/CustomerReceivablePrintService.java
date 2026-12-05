@@ -174,7 +174,7 @@ public class CustomerReceivablePrintService {
                 document.getClienteId(), fiscalSnapshot == null
                         ? FiscalParty.from(company, logoDataUri)
                         : FiscalParty.from(fiscalSnapshot, logoDataUri),
-                customer == null ? null : FiscalParty.from(document, customer),
+                customer == null ? null : FiscalParty.from(document, customer, fiscalSnapshot),
                 document.getLineas().stream().map(Line::from).toList(),
                 document.getPagos().stream()
                         .sorted(Comparator.comparingInt(DocumentPayment::getPosicion))
@@ -428,9 +428,12 @@ public class CustomerReceivablePrintService {
                             address.get("pais")), address.get("telefono"), logo);
         }
 
-        static FiscalParty from(CommercialDocument document, Customer customer) {
-            return new FiscalParty(customer.getFiscalName(), customer.getDocumentNumber(),
-                    PartyAddress.from(DocumentCustomerContact.addressFor(document, customer)),
+        static FiscalParty from(CommercialDocument document, Customer customer, FiscalPrintView fiscal) {
+            var recipient = InvoiceRecipient.forPrint(document, customer, fiscal);
+            var address = recipient.address();
+            return new FiscalParty(recipient.name(), recipient.taxId(),
+                    address == null ? null : new PartyAddress(address.address(), address.postalCode(),
+                            address.city(), address.province(), address.country()),
                     DocumentCustomerContact.phoneFor(document, customer), null);
         }
 

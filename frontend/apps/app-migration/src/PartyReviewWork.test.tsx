@@ -26,6 +26,24 @@ function bridge(cases: PartyReviewCase[] = [caseOne, caseTwo]): MigrationBridge 
 afterEach(cleanup);
 
 describe("party review workbench", () => {
+  it("keeps independent records when their pending fiscal fields are cleared explicitly", async () => {
+    const api = bridge(); const apply = vi.fn();
+    render(<PartyReviewWork locale="es" bridge={api} plan={plan} onApply={apply} disabled={false} dirty={false} onSave={vi.fn()} />);
+    await screen.findByText("case-a · Cliente");
+    const typeFields = screen.getAllByLabelText("Tipo de documento");
+    const numberFields = screen.getAllByLabelText("CIF / documento");
+    typeFields.forEach(field => fireEvent.change(field, { target: { value: "" } }));
+    numberFields.forEach(field => fireEvent.change(field, { target: { value: "" } }));
+    fireEvent.click(screen.getByRole("button", { name: "Revisar cambios" }));
+    fireEvent.click(screen.getByRole("button", { name: "Validar y confirmar caso" }));
+    await waitFor(() => expect(apply).toHaveBeenCalled());
+    expect(apply.mock.calls[0][0].partyReviews).toEqual([
+      expect.objectContaining({ primary: "cliente:01", members: ["cliente:01"], documentType: "", documentNumber: "" }),
+      expect.objectContaining({ primary: "cliente:02", members: ["cliente:02"], documentType: "", documentNumber: "" }),
+    ]);
+    expect(apply.mock.calls[0][0].sourceOnlyParties).toEqual(plan.sourceOnlyParties);
+  });
+
   const authority = "Entidad Pública Ficticia de Pruebas";
   const sharedCif = "B00000000";
   const shared = { ...caseOne, sharedCustomerCif: sharedCif, members: Array.from({ length: 6 }, (_, i) => ({

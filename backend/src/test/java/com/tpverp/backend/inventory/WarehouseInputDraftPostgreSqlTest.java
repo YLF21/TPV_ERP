@@ -122,7 +122,7 @@ class WarehouseInputDraftPostgreSqlTest {
         jdbc.update("insert into impuesto_tienda (id,tienda_id,porcentaje) values (?,?,21)", taxId, storeId);
         jdbc.update("insert into familia (id,tienda_id,nombre) values (?,?,'GENERAL')", familyId, storeId);
         jdbc.update("insert into almacen (id,tienda_id,nombre,predeterminado) values (?,?,'GENERAL',true)", warehouseId, storeId);
-        jdbc.update("insert into proveedor (id,empresa_id,supplier_id,razon_social,tipo_documento,numero_documento) values (?,?,'S-000001','Supplier test','NIF','B12345678')", supplierId, companyId);
+        jdbc.update("insert into proveedor (id,empresa_id,supplier_id,razon_social,tipo_documento,numero_documento) values (?,?,'S-000001','Supplier test','NIF','B12345674')", supplierId, companyId);
         for (UUID productId : List.of(firstProduct, secondProduct)) {
             jdbc.update("insert into producto (id,tienda_id,familia_id,impuesto_id,nombre,precio_compra) values (?,?,?,?,'Producto',1.104)", productId, storeId, familyId, taxId);
         }

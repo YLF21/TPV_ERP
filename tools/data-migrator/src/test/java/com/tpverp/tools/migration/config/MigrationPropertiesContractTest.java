@@ -13,7 +13,7 @@ class MigrationPropertiesContractTest {
         int expected = new MigrationProperties().getExpectedSchemaVersion();
         String application = Files.readString(Path.of("src/main/resources/application.yml"), StandardCharsets.UTF_8);
 
-        assertThat(expected).isEqualTo(309);
+        assertThat(expected).isEqualTo(310);
         assertThat(application).containsPattern("(?m)^    expected-schema-version: " + expected + "$");
     }
 }

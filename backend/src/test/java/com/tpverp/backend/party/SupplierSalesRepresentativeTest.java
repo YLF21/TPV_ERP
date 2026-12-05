@@ -41,6 +41,24 @@ class SupplierSalesRepresentativeTest {
         assertThat(commercial.getCommercialId()).isEqualTo("CO-000001");
     }
 
+    @Test
+    void supplierCanKeepTaxDataPendingAndClearItsTypeWhenNumberIsRemoved() {
+        var supplier = new Supplier(company(), "Proveedor", null, DocumentType.NIF, null,
+                null, null, null, null);
+        supplier.assignCode("S-000001");
+        assertThat(supplier.getDocumentNumber()).isNull();
+        assertThat(supplier.getDocumentType()).isNull();
+        supplier.update("Proveedor", null, null, "invalid", null, null, null, null);
+        assertThat(supplier.getDocumentNumber()).isEqualTo("INVALID");
+        assertThat(supplier.getDocumentType()).isNull();
+        supplier.update("Proveedor", null, DocumentType.DNI, "12345678A", null, null, null, null);
+        assertThat(supplier.getDocumentNumber()).isEqualTo("12345678A");
+        supplier.update("Proveedor", null, DocumentType.DNI, " -- ", null, null, null, null);
+        assertThat(supplier.getDocumentNumber()).isNull();
+        assertThat(supplier.getDocumentType()).isNull();
+        assertThat(supplier.getSupplierId()).isEqualTo("S-000001");
+    }
+
     private Company company() {
         return new Company("B00000000", "Company", Map.of(
                 "linea1", "Calle 1", "ciudad", "Las Palmas",

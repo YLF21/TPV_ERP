@@ -39,9 +39,9 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /** The real service/JPA/code allocator/outbox transaction, using only an explicitly supplied test database. */
-@DataJpaTest(showSql = false)
+@DataJpaTest(showSql = false, properties = "tpv.sync.worker-enabled=true")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({FlywayPostgreSqlConfiguration.class, CustomerService.class, CustomerAddressBookService.class, CustomerIdentityOperations.class,
+@Import({FlywayPostgreSqlConfiguration.class, CustomerService.class, CustomerAddressBookService.class, CustomerIdentityQueue.class, CustomerIdentityOperations.class,
         CustomerIdentityCoordinator.class, SyncOutboxService.class, PartyCodeAllocator.class,
         CustomerIdentityFlowPostgreSqlTest.Configuration.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -54,6 +54,7 @@ class CustomerIdentityFlowPostgreSqlTest {
     private static final String PASSWORD = System.getenv("TPV_ERP_TEST_DB_PASSWORD");
     private static final String SCHEMA = "customer_identity_flow_" + UUID.randomUUID().toString().replace("-", "");
     @Autowired CustomerService service;
+    @Autowired CustomerIdentityQueue queue;
     @Autowired CustomerAddressBookService addressBooks;
     @Autowired CompanyRepository companies;
     @Autowired StoreRepository stores;
@@ -90,7 +91,7 @@ class CustomerIdentityFlowPostgreSqlTest {
             return new CustomerIdentitySaasClient.Reservation(operation.operationId(),
                     operation.expectedCustomerId() == null ? UUID.randomUUID() : operation.expectedCustomerId(),
                     operation.expectedRevision() == null ? 1L : operation.expectedRevision() + 1L,
-                    operation.documentType().name(), operation.documentNumber());
+                    operation.documentType() == null ? null : operation.documentType().name(), operation.documentNumber());
         });
     }
 
@@ -105,6 +106,9 @@ class CustomerIdentityFlowPostgreSqlTest {
     @Test
     void committedCreatePersistsCustomerLinkCodeAndExactlyOneImmutableOutboxEvent() {
         var result = service.create(command("00000001R"));
+        assertThat(count("sync_outbox", "empresa_id")).isZero();
+        assertThat(count("customer_identity_queue", "company_id")).isEqualTo(1);
+        queue.publishPending();
         var stored = customers.findById(result.id()).orElseThrow();
         assertThat(stored.getSaasCustomerId()).isNotNull();
         assertThat(stored.getSaasIdentityRevision()).isEqualTo(1L);
@@ -124,14 +128,15 @@ class CustomerIdentityFlowPostgreSqlTest {
     void createsMembersWithDistinctAutomaticCodesAndTheSameCustomerIdentityInOneTransaction() {
         doAnswer(invocation -> {
             Member member = invocation.getArgument(0);
-            assertThat(member.getCustomer().getSaasCustomerId()).isNotNull();
+            assertThat(member.getCustomer().getSaasCustomerId()).isNull();
             members.flush();
             assertThat(jdbc.queryForObject("select count(*) from sync_outbox where entidad_id=? and tipo_entidad='CUSTOMER_IDENTITY'",
-                    Integer.class, member.getCustomer().getId())).isEqualTo(1);
+                    Integer.class, member.getCustomer().getId())).isZero();
             return null;
         }).when(memberLoyalty).activateMember(any());
         var first = service.create(memberCommand("00000001R"));
         var second = service.create(memberCommand("00000002W"));
+        queue.publishPending();
 
         assertThat(first.isMember()).isTrue();
         assertThat(second.isMember()).isTrue();
@@ -152,12 +157,12 @@ class CustomerIdentityFlowPostgreSqlTest {
     }
 
     @Test
-    void failedMemberActivationRollsBackBothFlushedEntitiesAndCountersAndCancelsTheCentralReservation() {
+    void failedMemberActivationRollsBackEntitiesCountersAndDurableQueue() {
         doAnswer(invocation -> {
             members.flush();
             assertThat(count("cliente", "empresa_id")).isEqualTo(1);
             assertThat(count("miembro", "empresa_id")).isEqualTo(1);
-            assertThat(count("sync_outbox", "empresa_id")).isEqualTo(1);
+            assertThat(count("sync_outbox", "empresa_id")).isZero();
             throw new IllegalStateException("forced-member-activation-failure");
         }).when(memberLoyalty).activateMember(any());
 
@@ -168,33 +173,45 @@ class CustomerIdentityFlowPostgreSqlTest {
         assertThat(count("miembro", "empresa_id")).isZero();
         assertThat(count("sync_outbox", "empresa_id")).isZero();
         assertThat(jdbc.queryForObject("select count(*) from party_code_counter where scope_id=?", Integer.class, store.getId())).isZero();
-        assertThat(states()).containsExactly("CANCEL_PENDING");
+        assertThat(states()).isEmpty();
+        assertThat(count("customer_identity_queue", "company_id")).isZero();
     }
 
     @Test
-    void identityOutboxFailureLeavesNoCustomerOrMemberAndRollsBackBothAutomaticCodes() {
+    void backgroundPublicationFailurePreservesLocalMasterAndPendingQueue() {
+        var created = service.create(memberCommand(null));
         doThrow(new IllegalStateException("forced-outbox-failure")).when(outbox).enqueue(any());
-
-        assertThatThrownBy(() -> service.create(memberCommand("00000001R")))
-                .isInstanceOf(IllegalStateException.class).hasMessage("forced-outbox-failure");
-
-        assertThat(count("cliente", "empresa_id")).isZero();
-        assertThat(count("miembro", "empresa_id")).isZero();
+        queue.publishPending();
+        assertThat(count("cliente", "empresa_id")).isEqualTo(1);
+        assertThat(count("miembro", "empresa_id")).isEqualTo(1);
         assertThat(count("sync_outbox", "empresa_id")).isZero();
-        assertThat(jdbc.queryForObject("select count(*) from party_code_counter where scope_id=?", Integer.class, store.getId())).isZero();
+        assertThat(count("customer_identity_queue", "company_id")).isEqualTo(1);
+        assertThat(customers.findById(created.id()).orElseThrow().getSaasCustomerId()).isNull();
         assertThat(states()).containsExactly("CANCEL_PENDING");
         reset(outbox);
     }
 
     @Test
-    void anOutboxFailureRollsBackTheCustomerCounterAndLinkButPreservesCancellationIntent() {
+    void explicitRegistrationConsumesThePendingPublicationForTheSameLocalCustomer() {
+        var created = service.create(command("00000001R"));
+        service.registerIdentity(created.id());
+        queue.publishPending();
+        assertThat(count("customer_identity_queue", "company_id")).isZero();
+        assertThat(count("sync_outbox", "empresa_id")).isEqualTo(1);
+        assertThat(states()).containsExactly("LOCAL_COMMITTED");
+    }
+
+    @Test
+    void explicitAssociationFailureRetainsLocalMasterAndDurableCancellation() {
+        var created = service.create(command("00000001R"));
         doThrow(new IllegalStateException("forced-outbox-failure")).when(outbox).enqueue(any());
-        assertThatThrownBy(() -> service.create(command("00000001R")))
+        assertThatThrownBy(() -> service.registerIdentity(created.id()))
                 .isInstanceOf(IllegalStateException.class).hasMessage("forced-outbox-failure");
-        assertThat(count("cliente", "empresa_id")).isZero();
+        assertThat(count("cliente", "empresa_id")).isEqualTo(1);
         assertThat(count("sync_outbox", "empresa_id")).isZero();
         assertThat(states()).containsExactly("CANCEL_PENDING");
-        assertThat(jdbc.queryForObject("select count(*) from party_code_counter where scope_id=?", Integer.class, store.getId())).isZero();
+        assertThat(count("customer_identity_queue", "company_id")).isEqualTo(1);
+        assertThat(customers.findById(created.id()).orElseThrow().getSaasCustomerId()).isNull();
         reset(outbox);
     }
 
@@ -203,6 +220,8 @@ class CustomerIdentityFlowPostgreSqlTest {
         var first = new CustomerAddressEntry(UUID.randomUUID(), new CustomerAddressEntry.Address("First", "35001", "City", "Province", "ES"), "111", null, "Notes one");
         var second = new CustomerAddressEntry(UUID.randomUUID(), new CustomerAddressEntry.Address("Second", "35002", "City", "Province", "ES"), "222", null, "Notes two");
         var created = service.create(addressCommand(List.of(first, second), null));
+        queue.publishPending();
+        created = service.get(created.id());
         var stored = customers.findById(created.id()).orElseThrow();
         assertThat(stored.getAddresses()).containsExactly(first, second);
         assertThat(stored.getPhone()).isEqualTo("111");
@@ -228,26 +247,26 @@ class CustomerIdentityFlowPostgreSqlTest {
     }
 
     @Test
-    void batchReservationFailureLeavesNoPartialCustomersOrOutboxAndCancelsAllAttemptedReservations() {
-        doAnswer(invocation -> {
-            CustomerIdentityOperations.Operation operation = invocation.getArgument(0);
-            if (operation.documentNumber().equals("00000002W")) throw CustomerIdentityException.duplicate();
-            return new CustomerIdentitySaasClient.Reservation(operation.operationId(), UUID.randomUUID(), 1L,
-                    operation.documentType().name(), operation.documentNumber());
-        }).when(central).reserve(any(), any());
-        assertThatThrownBy(() -> service.createBatch(List.of(command("00000001R"), command("00000002W"))))
-                .isInstanceOf(CustomerIdentityException.class).hasMessage("CUSTOMER_DOCUMENT_DUPLICATE");
-        assertThat(count("cliente", "empresa_id")).isZero();
+    void batchPersistsDistinctOptionalIdentitiesDespiteUnavailableCentral() {
+        doThrow(CustomerIdentityException.unavailable()).when(central).reserve(any(), any());
+        var created = service.createBatch(List.of(command(null), command(" -- "), command("00000001A")));
+        assertThat(created).hasSize(3);
+        assertThat(created).extracting(CustomerService.CustomerView::id).doesNotHaveDuplicates();
+        queue.publishPending();
+        assertThat(count("cliente", "empresa_id")).isEqualTo(3);
         assertThat(count("sync_outbox", "empresa_id")).isZero();
-        assertThat(states()).containsExactlyInAnyOrder("CANCEL_PENDING", "CANCEL_PENDING");
-        assertThat(jdbc.queryForObject("select count(*) from party_code_counter where scope_id=?", Integer.class, store.getId())).isZero();
+        assertThat(count("customer_identity_queue", "company_id")).isEqualTo(3);
+        assertThat(states()).containsExactly("CANCEL_PENDING");
     }
 
     @Test
     void updatingIdentityPreservesTheSameLocalCustomerAndAddsAnOutboxEventWithTheNextRevision() {
         var result = service.create(command("00000001R"));
+        queue.publishPending();
         var oldCentralId = customers.findById(result.id()).orElseThrow().getSaasCustomerId();
         var updated = service.update(result.id(), command("00000002W"));
+        assertThat(count("sync_outbox", "empresa_id")).isEqualTo(1);
+        queue.publishPending();
         var stored = customers.findById(result.id()).orElseThrow();
         assertThat(updated.id()).isEqualTo(result.id());
         assertThat(stored.getSaasCustomerId()).isEqualTo(oldCentralId);
@@ -256,6 +275,44 @@ class CustomerIdentityFlowPostgreSqlTest {
         assertThat(count("cliente", "empresa_id")).isEqualTo(1);
         assertThat(count("sync_outbox", "empresa_id")).isEqualTo(2);
         assertThat(states()).containsExactlyInAnyOrder("LOCAL_COMMITTED", "LOCAL_COMMITTED");
+    }
+
+    @Test
+    void anEditDuringPublicationKeepsItsOwnQueueItemAndDoesNotMutateThePreparedOutbox() throws Exception {
+        var created = service.create(command("00000001A"));
+        var reserved = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        doAnswer(invocation -> {
+            CustomerIdentityOperations.Operation operation = invocation.getArgument(0);
+            reserved.countDown();
+            if (!release.await(10, java.util.concurrent.TimeUnit.SECONDS)) throw new IllegalStateException("test timeout");
+            return new CustomerIdentitySaasClient.Reservation(operation.operationId(), UUID.randomUUID(), 1L,
+                    operation.documentType().name(), operation.documentNumber());
+        }).when(central).reserve(any(), any());
+        var executor = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var publishing = executor.submit(queue::publishPending);
+            assertThat(reserved.await(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            var editing = executor.submit(() -> service.update(created.id(), new CustomerService.CustomerCommand(
+                    "Edited locally", DocumentType.DNI, "00000002A", null, null, null, null, BigDecimal.ZERO, false, null)));
+            assertThatThrownBy(() -> editing.get(150, java.util.concurrent.TimeUnit.MILLISECONDS))
+                    .isInstanceOf(java.util.concurrent.TimeoutException.class);
+            release.countDown();
+            publishing.get(10, java.util.concurrent.TimeUnit.SECONDS);
+            editing.get(10, java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(count("customer_identity_queue", "company_id")).isEqualTo(1);
+            assertThat(count("sync_outbox", "empresa_id")).isEqualTo(1);
+            assertThat(jdbc.queryForObject("select payload->>'fiscalName' from sync_outbox where entidad_id=?",
+                    String.class, created.id())).isEqualTo("Synthetic customer");
+            var current = customers.findById(created.id()).orElseThrow();
+            assertThat(current.getDocumentNumber()).isEqualTo("00000002A");
+            assertThat(current.getClientId()).isEqualTo(created.clientId());
+            assertThat(current.getSaasIdentityRevision()).isEqualTo(1L);
+        } finally {
+            release.countDown();
+            executor.shutdownNow();
+            executor.awaitTermination(15, java.util.concurrent.TimeUnit.SECONDS);
+        }
     }
 
     private int count(String table, String companyColumn) {

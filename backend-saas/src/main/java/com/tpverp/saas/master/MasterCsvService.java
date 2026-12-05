@@ -11,7 +11,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -89,7 +88,7 @@ public class MasterCsvService {
                         "Numero de columnas invalido en fila " + (rowNumber + 1));
             }
             validate(definition, row, rowNumber + 1);
-            if (definition.table().equals("saas_erp_customer")) row = customerIdentityRow(companyId, row);
+            if (definition.table().equals("saas_erp_customer")) row = customerIdentityRow(row);
             Long exists = jdbc.queryForObject("select count(*) from " + definition.table()
                     + " where company_id = ? and " + definition.key() + " = ?", Long.class,
                     companyId, row.get(0).trim());
@@ -138,25 +137,11 @@ public class MasterCsvService {
                 + ", active, created_at) values (?, ?, " + placeholders + ", ?, ?)", args.toArray());
     }
 
-    private List<String> customerIdentityRow(UUID companyId, List<String> row) {
-        List<Map<String, Object>> existing = jdbc.queryForList(
-                "select tax_id, document_type from saas_erp_customer where company_id = ? and code = ?",
-                companyId, row.getFirst().trim());
-        String requestedType = row.get(5).trim();
-        if (!existing.isEmpty() && requestedType.isEmpty() && existing.getFirst().get("document_type") == null
-                && CustomerDocumentIdentity.normalize(Objects.toString(existing.getFirst().get("tax_id"), ""))
-                        .equals(CustomerDocumentIdentity.normalize(row.get(2)))) {
-            // A legacy profile-only edit does not reclassify or revalidate its historical document.
-            return row;
-        }
-        if (requestedType.isEmpty() && !existing.isEmpty()) {
-            requestedType = Objects.toString(existing.getFirst().get("document_type"), "NIF");
-        }
-        CustomerDocumentIdentity identity = CustomerDocumentIdentity.validate(
-                requestedType.isEmpty() ? null : requestedType, row.get(2));
+    private static List<String> customerIdentityRow(List<String> row) {
+        CustomerDocumentIdentity identity = CustomerDocumentIdentity.master(row.get(5), row.get(2));
         List<String> normalized = new ArrayList<>(row);
-        normalized.set(2, identity.documentNumber());
-        normalized.set(5, identity.documentType());
+        normalized.set(2, identity.documentNumber() == null ? "" : identity.documentNumber());
+        normalized.set(5, identity.documentType() == null ? "" : identity.documentType());
         return normalized;
     }
 

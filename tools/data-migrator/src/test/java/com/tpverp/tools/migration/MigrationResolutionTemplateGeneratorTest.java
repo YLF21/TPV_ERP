@@ -16,6 +16,27 @@ class MigrationResolutionTemplateGeneratorTest {
     @TempDir
     Path temporaryDirectory;
 
+    @Test void oldExplicitMarkerResolutionsRemainOptionalAndSourceBound() throws Exception {
+        Path source = temporaryDirectory.resolve("legacy-markers.BHB");
+        var first = MasterDataTestFixtures.customer("0001"); first.put("CIF", "-");
+        var second = MasterDataTestFixtures.customer("0002"); second.put("CIF", "-");
+        var supplier = MasterDataTestFixtures.supplier("0007"); supplier.put("CIF", "SUPPLIER-ID");
+        MasterDataTestFixtures.createArchive(source, Map.of("cliente", List.of(first, second), "proveedor", List.of(supplier),
+                "articulo", List.of(MasterDataTestFixtures.product("000001", "UNIQUE", "0007", "10"))));
+        var generator = new MigrationResolutionTemplateGenerator();
+        var current = generator.generate(source, "A".repeat(64));
+        assertEquals(0, current.parties().size());
+        var validator = new MigrationResolutionValidator(generator);
+        assertEquals(0, validator.validate(source, "A".repeat(64), current).parties().size());
+        var old = MigrationResolutionTemplateGenerator.legacyInventory().generate(source, "A".repeat(64));
+        var resolved = old.parties().stream().map(party -> new MigrationResolutionTemplate.PartyConflict(
+                party.token(), party.kind(), party.sourceId(), party.displayName(), party.currentDocumentNumber(),
+                "NIF", "EXPLICIT-" + party.sourceId())).toList();
+        var supplied = new MigrationResolutionTemplate(old.format(), old.sourceSha256(), old.generatedAt(), true,
+                resolved, old.productIdentifiers(), old.vouchers());
+        assertEquals(2, validator.validate(source, "A".repeat(64), supplied).parties().size());
+    }
+
     @Test
     void generatesEditableConflictsBoundToTheExactSourceHash() throws Exception {
         Path archive = temporaryDirectory.resolve("sensitive-source.BHB");
@@ -39,7 +60,7 @@ class MigrationResolutionTemplateGeneratorTest {
 
         assertEquals(MigrationResolutionTemplate.FORMAT, template.format());
         assertEquals("A".repeat(64), template.sourceSha256());
-        assertEquals(3, template.parties().size());
+        assertEquals(2, template.parties().size());
         assertEquals(1, template.productIdentifiers().size());
         assertEquals(2, template.productIdentifiers().getFirst().candidates().size());
         assertEquals(0, template.vouchers().size());

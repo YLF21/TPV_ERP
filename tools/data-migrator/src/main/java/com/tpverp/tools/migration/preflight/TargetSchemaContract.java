@@ -8,7 +8,7 @@ public final class TargetSchemaContract {
     }
 
     public static List<String> requiredRelations() {
-        return List.of("tienda", "documento", "documento_linea", "documento_relacion", "documento_pago",
+        return List.of("customer_identity_queue", "tienda", "documento", "documento_linea", "documento_relacion", "documento_pago",
                 "producto", "cliente", "proveedor", "existencia", "vale", "member_balance_lot",
                 "traspaso_almacen", "replenishment_request", "inventory_snapshot_sync_checkpoint",
                 "member_wallet_bootstrap_snapshot", "producto_historial_comercial",

@@ -22,7 +22,7 @@ final class DesktopImportPostgreSqlTestSupport implements AutoCloseable {
     final String password = configured("TPV_ERP_TEST_DB_PASSWORD", "admin");
 
     DesktopImportPostgreSqlTestSupport() throws SQLException {
-        this("309");
+        this("310");
     }
 
     DesktopImportPostgreSqlTestSupport(String targetVersion) throws SQLException {

@@ -12,6 +12,7 @@ import com.tpverp.backend.document.DocumentLine;
 import com.tpverp.backend.document.DocumentLineType;
 import com.tpverp.backend.document.DocumentLineTotals;
 import com.tpverp.backend.document.FiscalPrintView;
+import com.tpverp.backend.document.InvoiceRecipient;
 import com.tpverp.backend.document.InvoicePresentationSnapshot;
 import com.tpverp.backend.document.MemberDiscountPrintLabel;
 import com.tpverp.backend.document.Money;
@@ -471,20 +472,21 @@ public class InvoiceJasperRenderer {
 
         var customerNode = root.putObject("customer");
         if (customer != null) {
-            customerNode.put("legalName", customer.getFiscalName());
-            customerNode.put("taxId", customer.getDocumentNumber());
-            var customerAddress = com.tpverp.backend.document.DocumentCustomerContact.addressFor(document, customer);
+            var recipient = InvoiceRecipient.forPrint(document, customer, fiscal);
+            customerNode.put("legalName", recipient.name());
+            customerNode.put("taxId", recipient.taxId());
+            var customerAddress = recipient.address();
             var address = customerNode.putObject("address");
             if (customerAddress != null) {
-                putNullable(address, "line1", customerAddress.getAddress());
-                putNullable(address, "postalCode", customerAddress.getPostalCode());
-                putNullable(address, "city", customerAddress.getCity());
-                putNullable(address, "province", customerAddress.getProvince());
-                putNullable(address, "countryName", customerAddress.getCountry());
+                putNullable(address, "line1", customerAddress.address());
+                putNullable(address, "postalCode", customerAddress.postalCode());
+                putNullable(address, "city", customerAddress.city());
+                putNullable(address, "province", customerAddress.province());
+                putNullable(address, "countryName", customerAddress.country());
             }
             putNullable(customerNode, "phone", com.tpverp.backend.document.DocumentCustomerContact.phoneFor(document, customer));
             putNullable(customerNode, "customerCode", customer.getClientId());
-            putNullable(customerNode, "details", customerDetails(document, customer));
+            putNullable(customerNode, "details", customerDetails(document, customer, recipient));
         }
 
         if (document.getTipo() == CommercialDocumentType.RECTIFICATIVA_VENTA) {
@@ -740,15 +742,15 @@ public class InvoiceJasperRenderer {
         }
     }
 
-    private static String customerDetails(CommercialDocument document, Customer customer) {
-        var source = com.tpverp.backend.document.DocumentCustomerContact.addressFor(document, customer);
+    private static String customerDetails(CommercialDocument document, Customer customer, InvoiceRecipient recipient) {
+        var source = recipient.address();
         return compactLines(
                 labeled("Cód. cliente: ", customer.getClientId()),
-                labeled("NIF: ", customer.getDocumentNumber()),
-                source == null ? null : source.getAddress(),
+                labeled("NIF: ", recipient.taxId()),
+                source == null ? null : source.address(),
                 source == null ? null : locality(
-                        source.getPostalCode(), source.getCity(), source.getProvince()),
-                source == null ? null : labeled("País: ", source.getCountry()),
+                        source.postalCode(), source.city(), source.province()),
+                source == null ? null : labeled("País: ", source.country()),
                 labeled("Tel.: ", com.tpverp.backend.document.DocumentCustomerContact.phoneFor(document, customer)));
     }
 

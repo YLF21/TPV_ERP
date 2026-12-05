@@ -57,10 +57,10 @@ public final class DesktopPartyReviews {
             require(members.contains(primary), "PLAN_PARTY_REVIEW_PRIMARY_INVALID");
             require(!merge || members.size() > 1, "PLAN_PARTY_REVIEW_MERGE_MEMBERS_INVALID");
             string(review, "legalName", 255);
-            String type = string(review, "documentType", 16);
-            require(TYPES.contains(type) && (!"proveedor".equals(role) || !"DNI".equals(type)), "PARTY_DOCUMENT_TYPE_INVALID");
-            String number = string(review, "documentNumber", 64);
-            require(validFiscal(role, type, merge ? originalKey(number) : number), "PARTY_DOCUMENT_NUMBER_INVALID");
+            String type = optionalString(review, "documentType", 16);
+            require(type.isBlank() || TYPES.contains(type) && (!"proveedor".equals(role) || !"DNI".equals(type)), "PARTY_DOCUMENT_TYPE_INVALID");
+            String number = optionalString(review, "documentNumber", 64);
+            require(DesktopPartyDocument.storable(role, type, number), "PARTY_DOCUMENT_NUMBER_INVALID");
             require(!merge || Set.of("DNI", "NIF", "CIF", "NIE").contains(type), "PLAN_PARTY_REVIEW_MERGE_FISCAL_REQUIRED");
         }
     }
@@ -150,7 +150,7 @@ public final class DesktopPartyReviews {
         for (List<Party> originalGroup : ordered) {
             boolean originalCase = originalCaseKeys.contains(originalGroup.getFirst().groupKey) || originalGroup.stream().anyMatch(party ->
                     !party.reasons().isEmpty() || result.decisions.containsKey(party.rowId)
-                            && !explicitMergeRows.contains(party.rowId)
+                            && (!explicitMergeRows.contains(party.rowId) || !party.rowId.equals(party.owner))
                             || (!key(party.number).isEmpty() && originalEffective.get(party.role + ":" + key(party.number)).size() > 1));
             if (originalCase) caseNumber++;
             List<Party> group = groups.getOrDefault(originalGroup.getFirst().groupKey, List.of());
@@ -163,7 +163,7 @@ public final class DesktopPartyReviews {
                 reviewed |= result.decisions.containsKey(party.rowId);
             }
             if (reasons.isEmpty() && (!reviewed || !originalCase)) continue;
-            boolean resolved = group.stream().allMatch(party -> party.reasons().isEmpty());
+            boolean resolved = group.stream().allMatch(party -> !party.effectiveCollision && DesktopPartyDocument.storable(party.role, party.type, party.number));
             Map<String, Object> reviewCase = new LinkedHashMap<>(Map.of(
                     "id", String.format(Locale.ROOT, "F-%02d", caseNumber),
                     "caseKey", MigrationImportSql.sha256((session.sourceSha256() + "\n" + originalGroup.getFirst().groupKey)
@@ -248,7 +248,7 @@ public final class DesktopPartyReviews {
             String original = fiscalNumber(party.originalDocumentNumber);
             String effective = fiscalNumber(party.number);
             if (original.length() != 9 || !original.equals(effective)
-                    || !validFiscal("cliente", "CIF", original)
+                    || !original.matches("[ABCDEFGHJNPQRSUVW][0-9]{7}[0-9A-J]")
                     || !(party.type == null || party.type.isBlank() || Set.of("NIF", "CIF").contains(party.type))
                     || (common != null && !common.equals(original))) return null;
             common = original;
@@ -262,32 +262,9 @@ public final class DesktopPartyReviews {
         return ROLES.contains(table) && type != null && (!table.equals("proveedor") || !type.equals("DNI")) && validDocument(type, number);
     }
 
-    /** Equivalent control algorithm to backend SpanishTaxId, kept independent of the operational runtime. */
+    /** Storage validation only. Fiscal format and control digits are checked when invoicing. */
     static boolean validDocument(String type, String number) {
-        String value = key(number);
-        if (!TYPES.contains(type) || value.isEmpty() || value.length() > 64 || value.codePoints().anyMatch(Character::isISOControl)) return false;
-        if (Set.of("PASAPORTE", "OTRO").contains(type)) return value.codePoints().anyMatch(Character::isLetterOrDigit);
-        if (type.equals("DNI") && !value.matches("[0-9]{8}[A-Z]")) return false;
-        if (type.equals("NIE") && !value.matches("[XYZ][0-9]{7}[A-Z]")) return false;
-        if (type.equals("CIF") && !value.matches("[ABCDEFGHJNPQRSUVW][0-9]{7}[0-9A-J]")) return false;
-        String digits = null;
-        if (value.matches("[0-9]{8}[A-Z]")) digits = value.substring(0, 8);
-        else if (value.matches("[XYZ][0-9]{7}[A-Z]")) digits = "XYZ".indexOf(value.charAt(0)) + value.substring(1, 8);
-        else if (value.matches("[KLM][0-9]{7}[A-Z]")) digits = "0" + value.substring(1, 8);
-        if (digits != null) return value.charAt(8) == "TRWAGMYFPDXBNJZSQVHLCKE".charAt(Integer.parseInt(digits) % 23);
-        if (!value.matches("[ABCDEFGHJNPQRSUVW][0-9]{7}[0-9A-J]")) return false;
-        int sum = 0;
-        for (int index = 1; index < 8; index++) {
-            int digit = value.charAt(index) - '0';
-            if (index % 2 == 1) { int doubled = digit * 2; sum += doubled / 10 + doubled % 10; }
-            else sum += digit;
-        }
-        int control = (10 - sum % 10) % 10; char actual = value.charAt(8);
-        return switch (value.charAt(0)) {
-            case 'A', 'B', 'E', 'H' -> actual == Character.forDigit(control, 10);
-            case 'P', 'Q', 'S' -> actual == "JABCDEFGHI".charAt(control);
-            default -> actual == Character.forDigit(control, 10) || actual == "JABCDEFGHI".charAt(control);
-        };
+        return DesktopPartyDocument.nullable(number) != null && DesktopPartyDocument.storable("cliente", type, number);
     }
 
     private static final class Party {
@@ -305,7 +282,7 @@ public final class DesktopPartyReviews {
             groupKey = role + ":" + (original.isEmpty() ? "ROW:" + rowId : "DOC:" + original);
             legalName = first(row.result(), "targetName", "NombreES", "NombreCN");
             type = row.result().getOrDefault("targetDocumentType", "");
-            number = row.result().containsKey("targetDocumentNumber") ? text(row.result().get("targetDocumentNumber")) : first(row.result(), "CIF", "NumeroIVA");
+            number = DesktopPartyDocument.number(row.result());
             String address = address(row.result()); if (!address.isBlank()) addresses.add(address);
         }
         boolean anchors(String documentType, String documentNumber) {
@@ -319,7 +296,7 @@ public final class DesktopPartyReviews {
             if (type == null || type.isBlank()) result.add("DOCUMENT_TYPE_REQUIRED");
             else if (!TYPES.contains(type) || (role.equals("proveedor") && type.equals("DNI"))) result.add("DOCUMENT_TYPE_INVALID");
             if (key(number).isBlank()) result.add("DOCUMENT_NUMBER_REQUIRED");
-            else if (type != null && !type.isBlank() && !validDocument(type, number)) result.add("DOCUMENT_NUMBER_INVALID");
+            else if (!DesktopPartyDocument.storable(role, type, number)) result.add("DOCUMENT_NUMBER_INVALID");
             if (effectiveCollision) result.add("DUPLICATE_EFFECTIVE_DOCUMENT");
             return result;
         }
@@ -345,6 +322,12 @@ public final class DesktopPartyReviews {
     private static String originalKey(String value) { return key(value).replace(".", "").replace("/", ""); }
     private static String role(String row) { return row.substring(0, row.indexOf(':')); }
     private static long ordinal(String row) { return Long.parseLong(row.substring(row.indexOf(':') + 1)); }
+    private static String optionalString(JsonNode node, String field, int max) {
+        JsonNode value = node.path(field);
+        require(value.isTextual() && value.asText().length() <= max
+                && value.asText().codePoints().noneMatch(Character::isISOControl), "PLAN_PARTY_REVIEW_VALUE_INVALID");
+        return value.asText();
+    }
     private static String string(JsonNode node, String field, int max) {
         JsonNode value = node.path(field);
         require(value.isTextual() && !value.asText().isBlank() && value.asText().length() <= max

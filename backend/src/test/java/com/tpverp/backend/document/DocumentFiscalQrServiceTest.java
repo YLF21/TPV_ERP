@@ -147,6 +147,8 @@ class DocumentFiscalQrServiceTest {
         assertThat(firstPrint.issuerAddress().get("linea1"))
                 .isEqualTo("Calle congelada 1");
         assertThat(firstPrint.toView().hasFrozenIssuerIdentity()).isTrue();
+        assertThat(firstPrint.toView().recipient().taxId()).isEqualTo("12345678Z");
+        assertThat(firstPrint.toView().recipient().address().address()).isEqualTo("Calle cliente 8");
         assertThat(reprint).isEqualTo(firstPrint);
     }
 
@@ -288,7 +290,9 @@ class DocumentFiscalQrServiceTest {
                 "FV-001-26-000001", LocalDate.of(2026, 6, 2),
                 Instant.parse("2026-06-02T10:00:00Z"), "Atlantic/Canary",
                 "B12345674", new BigDecimal("27.30"), new BigDecimal("157.26"),
-                null, "A".repeat(64), "B".repeat(64), Map.of("numero", "FV-001-26-000001"),
+                null, "A".repeat(64), "B".repeat(64), Map.of("numero", "FV-001-26-000001",
+                        "tipo", "FACTURA_VENTA", "cliente", Map.of("nombreFiscal", "Cliente original",
+                                "numeroDocumento", "12345678Z", "direccion", Map.of("calle", "Calle cliente 8"))),
                 "VERIFACTU-1", "AEAT-SHA256-1", "TPV-ERP-0.0.1");
     }
 

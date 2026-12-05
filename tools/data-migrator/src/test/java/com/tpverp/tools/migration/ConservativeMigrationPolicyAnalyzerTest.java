@@ -26,7 +26,7 @@ class ConservativeMigrationPolicyAnalyzerTest {
                 .analyzeReports(master, operational);
 
         org.junit.jupiter.api.Assertions.assertFalse(report.accepted());
-        assertEquals(7, report.blockingRows());
+        assertEquals(5, report.blockingRows());
         assertEquals(1, report.count(
                 MigrationPolicyFindingCode.CUSTOMER_FISCAL_IDENTIFIER_MISSING));
         assertEquals(1, report.count(

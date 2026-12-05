@@ -2,7 +2,6 @@ package com.tpverp.backend.party;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.http.ResponseEntity;
@@ -92,8 +91,8 @@ public class SupplierController {
     public record SupplierRequest(
             @NotBlank String legalName,
             String tradeName,
-            @NotNull DocumentType documentType,
-            @NotBlank String documentNumber,
+            DocumentType documentType,
+            @jakarta.validation.constraints.Size(max = 64) String documentNumber,
             FiscalAddress address,
             String phone,
             String email,

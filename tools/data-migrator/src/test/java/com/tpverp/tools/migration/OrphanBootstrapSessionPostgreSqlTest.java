@@ -12,7 +12,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.json.JsonMapper;
 
 class OrphanBootstrapSessionPostgreSqlTest {
-    @ParameterizedTest @ValueSource(strings = {"308", "309"})
+    @ParameterizedTest @ValueSource(strings = {"308", "309", "310"})
     void dryRunIsReadOnlyAndApplyIsSelectiveAuditedAndNonImpersonating(String schema) throws Exception {
         try (var fixture = new Fixture(schema)) {
             var before = fixture.dry();

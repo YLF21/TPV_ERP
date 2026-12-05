@@ -56,7 +56,7 @@ class DesktopPackagedElectronPostgreSqlTest {
                 initializeFreshInstallation(connection, company, store);
                 update(connection, "analyze");
             }
-            migrate(databases, target, migrations, "309");
+            migrate(databases, target, migrations, "310");
             List<String> tables;
             try (var connection = databases.connection(target)) {
                 tables = persistentTables(connection);
@@ -111,7 +111,7 @@ class DesktopPackagedElectronPostgreSqlTest {
                 assertThat(scalar(connection, "select count(*) from producto")).isEqualTo("1");
                 assertThat(scalar(connection, "select count(*) from documento")).isEqualTo("0");
                 assertThat(scalar(connection, "select count(*) from tienda where migracion_datos is not null")).isEqualTo("0");
-                assertThat(scalar(connection, "select max(version::integer) from flyway_schema_history where success")).isEqualTo("309");
+                assertThat(scalar(connection, "select max(version::integer) from flyway_schema_history where success")).isEqualTo("310");
             }
             DesktopMigrationGateway.verifyFile(archive, manifest.path("backupSha256").asText());
             DesktopMigrationGateway.verifyFile(source, planDocument.path("plan").path("sourceSha256").asText());

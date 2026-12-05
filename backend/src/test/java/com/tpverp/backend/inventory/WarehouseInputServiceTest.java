@@ -97,7 +97,9 @@ class WarehouseInputServiceTest {
         warehouse = Warehouse.general(store.getId());
         supplier = new Supplier(
                 store.getEmpresa(), "Proveedor SL", null, DocumentType.NIF,
-                "B12345678", null, null, null, null);
+                "B12345674", null, null, null, null);
+        lenient().when(suppliers.findByIdAndCompanyId(supplier.getId(), store.getEmpresa().getId()))
+                .thenReturn(Optional.of(supplier));
         lenient().when(organization.currentStore()).thenReturn(store);
         lenient().when(organization.currentCompany()).thenReturn(store.getEmpresa());
         lenient().when(organization.currentUser(any())).thenReturn(user);
@@ -548,6 +550,24 @@ class WarehouseInputServiceTest {
         assertThatThrownBy(() -> service.confirm(input.getId(), authentication()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("entrada ya tiene movimientos");
+    }
+
+    @Test
+    void incomingInvoiceRejectsAnUnidentifiedSupplierBeforeAllocatingStockOrNumber() {
+        supplier.update("Proveedor SL", null, null, null, null, null, null, null);
+        var invoice = new WarehouseInput(store.getId(), warehouse.getId(), LocalDate.of(2026, 7, 8),
+                user.getId(), WarehouseInputDocumentType.FACTURA_ENTRADA);
+        invoice.replace(supplier.getId(), "Proveedor SL", "F-17", "Factura",
+                WarehouseInputPriceSource.PURCHASE, BigDecimal.ZERO, List.of(),
+                List.of(new WarehouseInputLineCommand(product.getId(), BigDecimal.ONE,
+                        BigDecimal.ONE, BigDecimal.ZERO, true, product.getName())), null);
+        when(inputs.findByIdAndStoreIdForUpdate(invoice.getId(), store.getId())).thenReturn(Optional.of(invoice));
+
+        assertThatThrownBy(() -> service.confirm(invoice.getId(), authentication()))
+                .isInstanceOfSatisfying(com.tpverp.backend.document.InvoicePartyTaxIdException.class,
+                        ex -> assertThat(ex.code()).isEqualTo("INVOICE_PARTY_TAX_ID_REQUIRED"));
+        verify(counters, never()).save(any());
+        verify(movements, never()).save(any());
     }
 
     @Test

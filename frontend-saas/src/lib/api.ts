@@ -562,7 +562,7 @@ export const api = {
   createErpCustomer(
     credentials: Credentials,
     companyId: string,
-    payload: { code: string; name: string; taxId: string; documentType?: string; email: string; phone: string }
+    payload: { code?: string; name: string; taxId: string; documentType?: string; email: string; phone: string }
   ) {
     return request<ErpCustomer>(credentials, `/api/v1/admin/companies/${companyId}/erp/customers`, {
       method: "POST",
@@ -852,7 +852,7 @@ export const api = {
     }
   },
 
-  createTenantErpCustomer(credentials: Credentials, payload: { code: string; name: string; taxId: string; documentType?: string; email: string; phone: string }) {
+  createTenantErpCustomer(credentials: Credentials, payload: { code?: string; name: string; taxId: string; documentType?: string; email: string; phone: string }) {
     return request<ErpCustomer>(credentials, "/api/v1/tenant/erp/customers", {
       method: "POST",
       body: payload

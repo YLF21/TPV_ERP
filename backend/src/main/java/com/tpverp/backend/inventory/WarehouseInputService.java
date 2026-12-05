@@ -7,6 +7,7 @@ import com.tpverp.backend.catalog.Warehouse;
 import com.tpverp.backend.catalog.WarehouseRepository;
 import com.tpverp.backend.document.DocumentCounter;
 import com.tpverp.backend.document.DocumentCounterRepository;
+import com.tpverp.backend.document.InvoicePartyTaxId;
 import com.tpverp.backend.organization.CurrentOrganization;
 import com.tpverp.backend.party.SupplierRepository;
 import com.tpverp.backend.security.application.PermissionChecks;
@@ -396,6 +397,9 @@ public class WarehouseInputService {
     @Transactional
     public WarehouseInput confirm(UUID id, Authentication authentication) {
         var input = findForUpdate(id);
+        if (input.getDocumentType() == WarehouseInputDocumentType.FACTURA_ENTRADA) {
+            validateSupplier(input.getDocumentType(), input.getSupplierId());
+        }
         scheduleExcelSupplierAudit(input);
         warehouse(input.getWarehouseId(), input.getStoreId());
         var user = organization.currentUser(authentication);
@@ -501,28 +505,34 @@ public class WarehouseInputService {
             throw new IllegalArgumentException("message.warehouse_input.lines_required");
         }
         warehouse(command.warehouseId(), storeId);
-        if (command.documentType() == WarehouseInputDocumentType.FACTURA_ENTRADA
-                && command.supplierId() == null) {
-            throw new IllegalArgumentException("La factura de entrada necesita proveedor");
-        }
         if (command.documentType() != WarehouseInputDocumentType.FACTURA_ENTRADA
                 && !command.sourceDeliveryNoteIds().isEmpty()) {
             throw new IllegalArgumentException("Solo una factura de entrada puede vincular albaranes");
         }
-        if (command.supplierId() != null) {
-            var supplier = suppliers.findByIdAndCompanyId(
-                            command.supplierId(), organization.currentCompany().getId())
-                    .orElseThrow(() -> new IllegalArgumentException("Proveedor no encontrado"));
-            if (!supplier.isActive()) {
-                throw new IllegalArgumentException("El proveedor esta inactivo");
-            }
-        }
+        validateSupplier(command.documentType(), command.supplierId());
         command.lines().forEach(line -> {
             if (line.priceOverridden() && line.unitPrice() == null) {
                 throw new IllegalArgumentException("Una linea con precio personalizado necesita importe");
             }
             product(line.productId(), storeId);
         });
+    }
+
+    private void validateSupplier(WarehouseInputDocumentType type, UUID supplierId) {
+        if (supplierId == null) {
+            if (type == WarehouseInputDocumentType.FACTURA_ENTRADA) {
+                throw new IllegalArgumentException("La factura de entrada necesita proveedor");
+            }
+            return;
+        }
+        var supplier = suppliers.findByIdAndCompanyId(supplierId, organization.currentCompany().getId())
+                .orElseThrow(() -> new IllegalArgumentException("Proveedor no encontrado"));
+        if (!supplier.isActive()) {
+            throw new IllegalArgumentException("El proveedor esta inactivo");
+        }
+        if (type == WarehouseInputDocumentType.FACTURA_ENTRADA) {
+            InvoicePartyTaxId.require(supplier.getDocumentType(), supplier.getDocumentNumber());
+        }
     }
 
     private List<WarehouseInputLineCommand> valuedLines(WarehouseInputCommand command, UUID storeId) {

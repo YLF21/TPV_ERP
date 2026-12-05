@@ -43,10 +43,10 @@ public class Supplier {
     private String tradeName;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "tipo_documento", nullable = false, length = 16)
+    @Column(name = "tipo_documento", length = 16)
     private DocumentType documentType;
 
-    @Column(name = "numero_documento", nullable = false, length = 64)
+    @Column(name = "numero_documento", length = 64)
     private String documentNumber;
 
     @Embedded
@@ -104,8 +104,8 @@ public class Supplier {
             String notes) {
         this.legalName = PartyValues.required(legalName, "razonSocial");
         this.tradeName = PartyValues.optional(tradeName);
-        this.documentType = Objects.requireNonNull(documentType, "tipoDocumento");
-        this.documentNumber = PartyValues.document(documentNumber);
+        this.documentNumber = PartyValues.supplierDocument(documentNumber);
+        this.documentType = this.documentNumber == null ? null : documentType;
         this.fiscalAddress = fiscalAddress;
         this.telefono = PartyValues.optional(phone);
         this.email = PartyValues.optional(email);

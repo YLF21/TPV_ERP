@@ -16,7 +16,7 @@ if (Get-ChildItem -LiteralPath $packageDir -Recurse -Force -Attributes ReparsePo
 $archiveHash = (Get-FileHash -LiteralPath (Join-Path $resources 'app.asar')).Hash
 $engineHash = (Get-FileHash -LiteralPath (Join-Path $resources 'engine/migracion-datos.jar')).Hash
 if ($engineHash -ne (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'target/migracion-datos.jar')).Hash) { throw 'El motor del paquete no coincide con la compilación.' }
-$zipPath = Join-Path (Split-Path $packageDir -Parent) ("Migracion-de-datos-V309-{0}-{1}.zip" -f $archiveHash.Substring(0,8),$engineHash.Substring(0,8))
+$zipPath = Join-Path (Split-Path $packageDir -Parent) ("Migracion-de-datos-V310-{0}-{1}.zip" -f $archiveHash.Substring(0,8),$engineHash.Substring(0,8))
 if (Test-Path -LiteralPath $zipPath) { throw 'El ZIP ya existe; no se sobrescribe.' }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::CreateFromDirectory($packageDir,$zipPath,[IO.Compression.CompressionLevel]::Fastest,$false)

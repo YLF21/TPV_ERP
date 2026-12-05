@@ -74,7 +74,6 @@ class CustomerServiceTest {
 
     @Test
     void createsCustomerInCurrentStoreCompanyAndNormalizesDocument() {
-        var approval = allowReservation(null, DocumentType.DNI, "12345678Z");
         when(customers.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(codes.nextClient(store)).thenReturn("C-001-000001");
 
@@ -84,7 +83,7 @@ class CustomerServiceTest {
 
         assertThat(created.documentNumber()).isEqualTo("12345678Z");
         assertThat(created.documentType()).isEqualTo(DocumentType.DNI);
-        assertThat(created.id()).isEqualTo(approval.customerId());
+        assertThat(created.id()).isNotNull();
         assertThat(created.clientId()).isEqualTo("C-001-000001");
         assertThat(created.isMember()).isFalse();
         verifyNoInteractions(members, memberLoyalty);
@@ -92,16 +91,13 @@ class CustomerServiceTest {
         var order = inOrder(customers, identities, codes);
         order.verify(customers).findByCompanyAndNormalizedDocument(company.getId(), "12345678Z");
         order.verify(codes).nextClient(store);
-        order.verify(identities).reserve(eq(company.getId()), eq(store.getId()), eq(null),
-                eq(CustomerDocumentIdentity.validate(DocumentType.DNI, "12345678Z")), any(Customer.class));
         var persisted = ArgumentCaptor.forClass(Customer.class);
         order.verify(customers).save(persisted.capture());
-        order.verify(identities).complete(approval, persisted.getValue());
+        verifyNoInteractions(identities);
     }
 
     @Test
     void createsCustomerAndMemberInTheSameOperationUsingTheApprovedCustomerIdentity() {
-        var approval = allowReservation(null, DocumentType.PASAPORTE, "99Z");
         when(customers.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(members.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(codes.nextClient(store)).thenReturn("C-001-000001");
@@ -112,7 +108,7 @@ class CustomerServiceTest {
 
         var created = service().create(command);
 
-        assertThat(created.id()).isEqualTo(approval.customerId());
+        assertThat(created.id()).isNotNull();
         assertThat(created.isMember()).isTrue();
         assertThat(created.memberId()).isEqualTo("M-001-000001");
         assertThat(created.numMember()).isEqualTo("EXT/2026 #1");
@@ -120,10 +116,9 @@ class CustomerServiceTest {
         var order = inOrder(codes, identities, customers, members, memberLoyalty);
         order.verify(codes).nextClient(store);
         order.verify(codes).nextMember(store);
-        order.verify(identities).reserve(any(), any(), eq(null), any(), any());
         var persisted = ArgumentCaptor.forClass(Customer.class);
         order.verify(customers).save(persisted.capture());
-        order.verify(identities).complete(approval, persisted.getValue());
+        verifyNoInteractions(identities);
         var member = ArgumentCaptor.forClass(Member.class);
         order.verify(members).save(member.capture());
         assertThat(member.getValue().getCustomer()).isSameAs(persisted.getValue());
@@ -186,7 +181,6 @@ class CustomerServiceTest {
     @Test
     void storesOptionalPersonalAndCommercialConsentData() {
         UUID channelId = UUID.randomUUID();
-        allowReservation(null, DocumentType.PASAPORTE, "55A");
         when(customers.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(codes.nextClient(store)).thenReturn("C-001-000001");
 
@@ -204,8 +198,6 @@ class CustomerServiceTest {
 
     @Test
     void importacionMasivaAsignaBloqueOrdenadoPorNif() {
-        var firstApproval = allowReservation(null, DocumentType.PASAPORTE, "A1");
-        var secondApproval = allowReservation(null, DocumentType.PASAPORTE, "Z9");
         when(codes.nextClients(store, 2))
                 .thenReturn(List.of("C-001-000001", "C-001-000002"));
         when(customers.saveAll(any())).thenAnswer(invocation -> invocation.getArgument(0));
@@ -224,10 +216,8 @@ class CustomerServiceTest {
                 .containsExactly(
                         org.assertj.core.groups.Tuple.tuple("A1", "C-001-000001"),
                         org.assertj.core.groups.Tuple.tuple("Z9", "C-001-000002"));
-        assertThat(imported).extracting(CustomerService.CustomerView::id)
-                .containsExactly(firstApproval.customerId(), secondApproval.customerId());
-        verify(identities).complete(eq(firstApproval), any(Customer.class));
-        verify(identities).complete(eq(secondApproval), any(Customer.class));
+        assertThat(imported).extracting(CustomerService.CustomerView::id).doesNotHaveDuplicates();
+        verifyNoInteractions(identities);
     }
 
     @Test
@@ -387,14 +377,13 @@ class CustomerServiceTest {
 
     @ParameterizedTest
     @CsvSource({"DNI,12345678A", "NIE,X1234567A", "NIF,B12345678", "DNI,X1234567L"})
-    void rejectsInvalidCustomerIdentityBeforeReservationOrLocalWrite(DocumentType type, String number) {
-        assertThatThrownBy(() -> service().create(command(type, number)))
-                .isInstanceOf(CustomerIdentityException.class)
-                .hasMessage("CUSTOMER_DOCUMENT_INVALID");
-
-        verifyNoInteractions(identities, codes);
-        verify(customers, never()).save(any());
-        verify(customers, never()).findByCompanyAndNormalizedDocument(any(), any());
+    void storesIncorrectTaxNumberWithoutFiscalValidationOrNetwork(DocumentType type, String number) {
+        when(customers.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(codes.nextClient(store)).thenReturn("C-001-000001");
+        var created = service().create(command(type, number));
+        assertThat(created.documentNumber()).isEqualTo(number);
+        assertThat(created.documentType()).isEqualTo(type);
+        verifyNoInteractions(identities);
     }
 
     @Test
@@ -424,92 +413,58 @@ class CustomerServiceTest {
     }
 
     @Test
-    void unavailableSaasBlocksCreationWithoutSavingAndLeavesCodeRollbackToTheTransaction() {
+    void createsWithoutTaxDataOrNetwork() {
         when(codes.nextClient(store)).thenReturn("C-001-000001");
-        when(identities.reserve(eq(company.getId()), eq(store.getId()), eq(null),
-                eq(CustomerDocumentIdentity.validate(DocumentType.PASAPORTE, "PASS123")), any(Customer.class)))
-                .thenThrow(CustomerIdentityException.unavailable());
-
-        assertThatThrownBy(() -> service().create(command(DocumentType.PASAPORTE, "PASS123")))
-                .isInstanceOf(CustomerIdentityException.class)
-                .hasMessage("CUSTOMER_IDENTITY_SAAS_UNAVAILABLE");
-
-        verify(customers, never()).save(any());
-        verify(identities, never()).complete(any(), any());
-        verify(codes).nextClient(store);
+        when(customers.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        var created = service().create(command(null, null));
+        assertThat(created.documentNumber()).isNull();
+        assertThat(created.documentType()).isNull();
+        verifyNoInteractions(identities);
     }
 
     @Test
-    void correctsAnUnlinkedHistoricalIdentityThroughCentralReservationWithTheStableLocalId() {
+    void changesHistoricalTaxDataOfflineWithStableLocalIdentity() {
         var customer = lockedCustomer(DocumentType.NIF, "LEGACY-INVALID");
-        var approval = allowReservation(customer, DocumentType.DNI, "00000001R");
-
-        var updated = service().update(customer.getId(), command(DocumentType.DNI, "00000001R"));
-
+        var updated = service().update(customer.getId(), command(DocumentType.DNI, "00000001A"));
         assertThat(updated.id()).isEqualTo(customer.getId());
-        assertThat(updated.documentNumber()).isEqualTo("00000001R");
-        assertThat(approval.operation().customerId()).isEqualTo(customer.getId());
-        assertThat(approval.operation().expectedCustomerId()).isNull();
-        verify(identities).complete(approval, customer);
-        verify(customers, never()).save(any());
-    }
-
-    @Test
-    void historicalIdentityCorrectionIsBlockedOfflineWithoutChangingTheLocalRecord() {
-        var customer = lockedCustomer(DocumentType.NIF, "LEGACY-INVALID");
-        when(identities.reserve(eq(company.getId()), eq(store.getId()), eq(customer),
-                eq(CustomerDocumentIdentity.validate(DocumentType.DNI, "00000001R")), any(Customer.class)))
-                .thenThrow(CustomerIdentityException.unavailable());
-
-        assertThatThrownBy(() -> service().update(customer.getId(), command(DocumentType.DNI, "00000001R")))
-                .isInstanceOf(CustomerIdentityException.class)
-                .hasMessage("CUSTOMER_IDENTITY_SAAS_UNAVAILABLE");
-
-        assertThat(customer.getDocumentNumber()).isEqualTo("LEGACY-INVALID");
-        assertThat(customer.getDocumentType()).isEqualTo(DocumentType.NIF);
-        assertThat(customer.getSaasCustomerId()).isNull();
-        verify(identities, never()).complete(any(), any());
-        verifyNoInteractions(members, codes);
-    }
-
-    @Test
-    void changesLinkedIdentityOnlyAfterTheCompanyScopedReservationSucceeds() {
-        var customer = lockedCustomer(DocumentType.DNI, "12345678Z");
-        customer.linkSaasIdentity(UUID.randomUUID(), 3);
-        var approval = allowReservation(customer, DocumentType.NIE, "X1234567L");
-
-        var updated = service().update(customer.getId(), command(DocumentType.NIE, "x-1234567-l"));
-
-        assertThat(updated.documentType()).isEqualTo(DocumentType.NIE);
-        assertThat(updated.documentNumber()).isEqualTo("X1234567L");
         assertThat(updated.clientId()).isEqualTo("C-001-000001");
-        var order = inOrder(customers, identities, members);
-        order.verify(customers).findLockedByIdAndCompanyId(customer.getId(), company.getId());
-        order.verify(customers).findByCompanyAndNormalizedDocument(company.getId(), "X1234567L");
-        order.verify(identities).reserve(eq(company.getId()), eq(store.getId()), eq(customer),
-                eq(CustomerDocumentIdentity.validate(DocumentType.NIE, "X1234567L")), any(Customer.class));
-        order.verify(members).findByCustomerIdAndCompanyId(customer.getId(), company.getId());
-        order.verify(identities).complete(approval, customer);
-        verifyNoInteractions(codes);
+        assertThat(updated.documentNumber()).isEqualTo("00000001A");
+        verifyNoInteractions(identities, codes);
     }
 
     @Test
-    void unavailableSaasDoesNotMutateLinkedCustomerIdentityOrOtherFields() {
+    void keepsInformedNumberWithUnknownTypePending() {
+        var customer = lockedCustomer(DocumentType.NIF, "LEGACY-INVALID");
+        var updated = service().update(customer.getId(), command(null, "new-value"));
+        assertThat(updated.documentType()).isNull();
+        assertThat(updated.documentNumber()).isEqualTo("NEWVALUE");
+        verifyNoInteractions(identities);
+    }
+
+    @Test
+    void editingTaxDataPreservesCentralOwnershipUntilPublication() {
         var customer = lockedCustomer(DocumentType.DNI, "12345678Z");
-        customer.linkSaasIdentity(UUID.randomUUID(), 3);
-        when(identities.reserve(eq(company.getId()), eq(store.getId()), eq(customer),
-                eq(CustomerDocumentIdentity.validate(DocumentType.DNI, "00000001R")), any(Customer.class)))
-                .thenThrow(CustomerIdentityException.unavailable());
-
-        assertThatThrownBy(() -> service().update(customer.getId(), command(DocumentType.DNI, "00000001R")))
-                .isInstanceOf(CustomerIdentityException.class)
-                .hasMessage("CUSTOMER_IDENTITY_SAAS_UNAVAILABLE");
-
-        assertThat(customer.getDocumentNumber()).isEqualTo("12345678Z");
-        assertThat(customer.getFiscalName()).isEqualTo("Original");
+        UUID centralId = UUID.randomUUID();
+        customer.linkSaasIdentity(centralId, 3);
+        var updated = service().update(customer.getId(), command(DocumentType.NIE, "x-1234567-a"));
+        assertThat(updated.documentNumber()).isEqualTo("X1234567A");
+        assertThat(updated.clientId()).isEqualTo("C-001-000001");
+        assertThat(customer.getSaasCustomerId()).isEqualTo(centralId);
         assertThat(customer.getSaasIdentityRevision()).isEqualTo(3);
-        verify(identities, never()).complete(any(), any());
-        verifyNoInteractions(members);
+        verifyNoInteractions(identities, codes);
+    }
+
+    @Test
+    void removingTaxDataDoesNotReassignCentralLink() {
+        var customer = lockedCustomer(DocumentType.DNI, "12345678Z");
+        UUID centralId = UUID.randomUUID();
+        customer.linkSaasIdentity(centralId, 3);
+        var updated = service().update(customer.getId(), command(DocumentType.DNI, null));
+        assertThat(updated.documentNumber()).isNull();
+        assertThat(updated.documentType()).isNull();
+        assertThat(customer.getSaasCustomerId()).isEqualTo(centralId);
+        assertThat(customer.getSaasIdentityRevision()).isEqualTo(3);
+        verifyNoInteractions(identities);
     }
 
     @Test
@@ -553,57 +508,45 @@ class CustomerServiceTest {
     }
 
     @Test
-    void validatesChangedIdentityEvenForAnAlreadyLinkedCustomer() {
+    void permitsIncorrectChangedTaxNumberOnLinkedCustomer() {
         var customer = lockedCustomer(DocumentType.DNI, "12345678Z");
         customer.linkSaasIdentity(UUID.randomUUID(), 1);
-
-        assertThatThrownBy(() -> service().update(customer.getId(), command(DocumentType.DNI, "00000001A")))
-                .isInstanceOf(CustomerIdentityException.class)
-                .hasMessage("CUSTOMER_DOCUMENT_INVALID");
-
-        assertThat(customer.getDocumentNumber()).isEqualTo("12345678Z");
+        var updated = service().update(customer.getId(), command(DocumentType.DNI, "00000001A"));
+        assertThat(updated.documentNumber()).isEqualTo("00000001A");
         verifyNoInteractions(identities);
     }
 
     @ParameterizedTest
     @NullAndEmptySource
-    @ValueSource(strings = {" -- ", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"})
-    void invalidUpdatedNumberUsesTheStructuredIdentityError(String number) {
+    @ValueSource(strings = {" -- "})
+    void blankUpdatedNumberClearsBothFields(String number) {
         var customer = lockedCustomer(DocumentType.PASAPORTE, "PASS123");
-
-        assertThatThrownBy(() -> service().update(customer.getId(), command(DocumentType.PASAPORTE, number)))
-                .isInstanceOf(CustomerIdentityException.class)
-                .hasMessage("CUSTOMER_DOCUMENT_INVALID");
-
-        assertThat(customer.getDocumentNumber()).isEqualTo("PASS123");
+        var updated = service().update(customer.getId(), command(DocumentType.PASAPORTE, number));
+        assertThat(updated.documentNumber()).isNull();
+        assertThat(updated.documentType()).isNull();
         verifyNoInteractions(identities);
     }
 
     @ParameterizedTest
     @NullAndEmptySource
-    @ValueSource(strings = {" -- ", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"})
-    void invalidBatchNumberUsesTheStructuredIdentityErrorBeforeSortingOrReserving(String number) {
-        assertThatThrownBy(() -> service().createBatch(List.of(
-                command(DocumentType.PASAPORTE, "PASS123"), command(DocumentType.PASAPORTE, number))))
-                .isInstanceOf(CustomerIdentityException.class)
-                .hasMessage("CUSTOMER_DOCUMENT_INVALID");
-
-        verifyNoInteractions(identities, codes);
-        verify(customers, never()).saveAll(any());
+    @ValueSource(strings = {" -- "})
+    void batchAcceptsMultipleUnidentifiedCustomers(String number) {
+        when(codes.nextClients(store, 2)).thenReturn(List.of("C-001-000001", "C-001-000002"));
+        when(customers.saveAll(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        var created = service().createBatch(List.of(command(null, number), command(DocumentType.DNI, null)));
+        assertThat(created).hasSize(2).extracting(CustomerService.CustomerView::documentNumber).containsOnlyNulls();
+        assertThat(created).extracting(CustomerService.CustomerView::id).doesNotHaveDuplicates();
+        verifyNoInteractions(identities);
     }
 
     @Test
-    void changingOnlyTheDocumentTypeStillRequiresCentralApprovalAndAcceptsItsOwnNumber() {
+    void typeChangeRetainsTheSameCustomerWithoutNetwork() {
         var customer = lockedCustomer(DocumentType.DNI, "12345678Z");
         customer.linkSaasIdentity(UUID.randomUUID(), 1);
-        when(customers.findByCompanyAndNormalizedDocument(company.getId(), "12345678Z"))
-                .thenReturn(Optional.of(customer));
-        var approval = allowReservation(customer, DocumentType.NIF, "12345678Z");
-
+        when(customers.findByCompanyAndNormalizedDocument(company.getId(), "12345678Z")).thenReturn(Optional.of(customer));
         var updated = service().update(customer.getId(), command(DocumentType.NIF, "12345678Z"));
-
         assertThat(updated.documentType()).isEqualTo(DocumentType.NIF);
-        verify(identities).complete(approval, customer);
+        verifyNoInteractions(identities);
     }
 
     @Test
@@ -642,15 +585,12 @@ class CustomerServiceTest {
     }
 
     @Test
-    void historicalRegistrationRejectsInvalidIdentityBeforeContactingSaas() {
+    void explicitAssociationDoesNotValidateFiscalChecksum() {
         var customer = lockedCustomer(DocumentType.NIF, "INVALID");
-
-        assertThatThrownBy(() -> service().registerIdentity(customer.getId()))
-                .isInstanceOf(CustomerIdentityException.class)
-                .hasMessage("CUSTOMER_DOCUMENT_INVALID");
-
-        verifyNoInteractions(identities);
-        verify(customers, never()).findByCompanyAndNormalizedDocument(any(), any());
+        var approval = allowReservation(customer, DocumentType.NIF, "INVALID");
+        var registered = service().registerIdentity(customer.getId());
+        assertThat(registered.documentNumber()).isEqualTo("INVALID");
+        verify(identities).complete(approval, customer);
     }
 
     @Test
@@ -668,15 +608,14 @@ class CustomerServiceTest {
     }
 
     @Test
-    void alreadyRegisteredCustomerDoesNotReserveAgain() {
+    void explicitAssociationUsesExistingCentralOwnership() {
         var customer = lockedCustomer(DocumentType.DNI, "12345678Z");
         customer.linkSaasIdentity(UUID.randomUUID(), 1);
-
+        var approval = allowReservation(customer, DocumentType.DNI, "12345678Z");
         var result = service().registerIdentity(customer.getId());
-
         assertThat(result.id()).isEqualTo(customer.getId());
-        verifyNoInteractions(identities, codes);
-        verify(customers, never()).findByCompanyAndNormalizedDocument(any(), any());
+        verify(identities).complete(approval, customer);
+        verifyNoInteractions(codes);
     }
 
     private Customer existing(DocumentType type, String number) {
@@ -694,7 +633,7 @@ class CustomerServiceTest {
     }
 
     private CustomerIdentityCoordinator.Approval allowReservation(Customer existing, DocumentType type, String number) {
-        var identity = CustomerDocumentIdentity.validate(type, number);
+        var identity = CustomerDocumentIdentity.registration(type, number);
         var operationId = UUID.randomUUID();
         var customerId = existing == null ? UUID.randomUUID() : existing.getId();
         var centralId = existing == null || existing.getSaasCustomerId() == null

@@ -285,6 +285,7 @@ public class DocumentService {
             Authentication authentication,
             ControlAlertDetectionService.ManualDiscountSnapshot manualControl) {
         var customer = requireActiveCustomer(document.getClienteId());
+        validatePendingSaleCustomer(document, customer);
         var promotions = promotionContext(document);
         var commands = List.copyOf(payments == null ? List.of() : payments);
         requirePositiveUniquePayments(commands);
@@ -294,7 +295,6 @@ public class DocumentService {
                 .map(payment -> resolvePayment(document, payment, terminalId))
                 .toList();
         requirePaymentTotalAtMost(resolved, document.getTotal());
-        validatePendingSaleCustomer(document, customer);
         if (!resolved.isEmpty()) {
             appendPayments(document, resolved);
             if (document.getPagos().stream().noneMatch(DocumentPayment::isPrincipal)) {
@@ -350,10 +350,8 @@ public class DocumentService {
     private static void validatePendingSaleCustomer(
             CommercialDocument document,
             com.tpverp.backend.party.Customer customer) {
-        if (document.getTipo() == CommercialDocumentType.FACTURA_VENTA
-                && !customer.hasCompleteFiscalData()) {
-            throw new IllegalStateException(
-                    "El cliente no tiene datos fiscales completos");
+        if (document.getTipo() == CommercialDocumentType.FACTURA_VENTA) {
+            InvoicePartyTaxId.requireCustomer(customer);
         }
     }
 
@@ -1469,6 +1467,12 @@ public class DocumentService {
         return source;
     }
 
+    void validateReturnInvoiceCustomer(CommercialDocument source) {
+        if (source.getTipo() == CommercialDocumentType.FACTURA_VENTA) {
+            InvoicePartyTaxId.requireCustomer(customers, organization.currentCompany().getId(), source.getClienteId());
+        }
+    }
+
     @Transactional(readOnly = true)
     public CommercialDocument detailedTicketByNumber(String ticketNumber) {
         return loadDetailedTicketByNumber(ticketNumber);
@@ -1501,6 +1505,7 @@ public class DocumentService {
     public void validateApprovedCardRefund(UUID originalDocumentId, BigDecimal approvedAmount,
             List<PaymentTerminalRefundLineSelection> selections) {
         var original = find(Objects.requireNonNull(originalDocumentId, "originalDocumentId"));
+        validateReturnInvoiceCustomer(original);
         var plan = refundPlan(original, approvedAmount, selections);
         buildRefundPreview(original, plan);
     }
@@ -1554,6 +1559,7 @@ public class DocumentService {
         }
         var original = documents.findLockedRefundSource(Objects.requireNonNull(originalDocumentId, "originalDocumentId"),
                 organization.currentStore().getId()).orElseThrow(() -> new IllegalArgumentException("Documento no encontrado"));
+        validateReturnInvoiceCustomer(original);
         var plan = refundPlan(
                 original,
                 approvedAmount,
@@ -2893,6 +2899,7 @@ public class DocumentService {
         }
         requireDocumentWritePermission(
                 command.tipo(), authentication, CorePermissionBootstrap.INVOICES_WRITE);
+        InvoicePartyTaxId.requireCustomer(customers, organization.currentCompany().getId(), command.clienteId());
         var draft = createDraft(command, authentication);
         applyRequestedLegacyGlobalDiscount(
                 draft, resolvedDocumentPercent(command), authentication);
@@ -4038,23 +4045,8 @@ public class DocumentService {
 
     private void validateConfirmation(CommercialDocument document) {
         switch (document.getTipo()) {
-            case FACTURA_VENTA, RECTIFICATIVA_VENTA -> {
-                if (document.getClienteId() == null) {
-                    throw new IllegalStateException(
-                            "La factura de venta necesita cliente");
-                }
-                var customer = customers.findByIdAndCompanyId(
-                                document.getClienteId(), organization.currentCompany().getId())
-                        .orElseThrow(() -> new IllegalStateException(
-                                "Cliente de factura no encontrado"));
-                if (!customer.isActive()) {
-                    throw new IllegalStateException("message.document.customer_inactivo");
-                }
-                if (!customer.hasCompleteFiscalData()) {
-                    throw new IllegalStateException(
-                            "El cliente no tiene datos fiscales completos");
-                }
-            }
+            case FACTURA_VENTA, RECTIFICATIVA_VENTA ->
+                    InvoicePartyTaxId.requireCustomer(customers, organization.currentCompany().getId(), document.getClienteId());
             default -> {
             }
         }

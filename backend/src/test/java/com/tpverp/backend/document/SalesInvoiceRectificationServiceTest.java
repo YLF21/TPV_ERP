@@ -11,6 +11,9 @@ import static org.mockito.Mockito.when;
 import com.tpverp.backend.organization.Company;
 import com.tpverp.backend.organization.CurrentOrganization;
 import com.tpverp.backend.organization.Store;
+import com.tpverp.backend.party.Customer;
+import com.tpverp.backend.party.CustomerRepository;
+import com.tpverp.backend.party.DocumentType;
 import com.tpverp.backend.security.domain.Role;
 import com.tpverp.backend.security.domain.UserAccount;
 import com.tpverp.backend.terminal.CurrentTerminal;
@@ -41,6 +44,7 @@ class SalesInvoiceRectificationServiceTest {
     @Mock private CurrentOrganization organization;
     @Mock private CurrentTerminal currentTerminal;
     @Mock private DocumentOperationalEventRecorder operationalEvents;
+    @Mock private CustomerRepository customers;
 
     private SalesInvoiceRectificationService service;
     private Store store;
@@ -62,13 +66,21 @@ class SalesInvoiceRectificationServiceTest {
         when(organization.currentUser(any())).thenReturn(user);
         when(currentTerminal.terminalId(any())).thenReturn(UUID.randomUUID());
         service = new SalesInvoiceRectificationService(
-                documents, rectifications, relations, organization, currentTerminal,
+                documents, rectifications, relations, organization, customers, currentTerminal,
                 operationalEvents, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     @Test
     void createsLinkedR1DifferenceDraftWithoutConfirmingIt() {
         var original = confirmedInvoice();
+        var recipient = mock(Customer.class);
+        when(organization.currentCompany()).thenReturn(store.getEmpresa());
+        when(customers.findByIdAndCompanyId(original.getClienteId(), store.getEmpresa().getId()))
+                .thenReturn(Optional.of(recipient));
+        when(recipient.isActive()).thenReturn(true);
+        when(recipient.getDocumentType()).thenReturn(DocumentType.NIF);
+        when(recipient.getDocumentNumber()).thenReturn("12345678Z");
+        when(recipient.hasCompleteFiscalData()).thenReturn(true);
         var sourceLine = original.getLineas().getFirst();
         sourceLine.assignQuantityPriceSnapshot(new QuantityPriceSnapshot(
                 new com.tpverp.backend.catalog.QuantityPricing(com.tpverp.backend.catalog.QuantityPricing.Mode.PACK,

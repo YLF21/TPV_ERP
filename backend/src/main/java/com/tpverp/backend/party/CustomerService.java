@@ -26,6 +26,14 @@ public class CustomerService {
     private final Clock clock;
     private final CustomerIdentityCoordinator identities;
     private CustomerAddressBookService addressBooks;
+    private CustomerIdentityQueue identityQueue;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setIdentityQueue(CustomerIdentityQueue identityQueue) { this.identityQueue = identityQueue; }
+
+    private void queueIdentity(Customer customer, UUID storeId) {
+        if (identityQueue != null) identityQueue.enqueue(customer, storeId);
+    }
 
     @org.springframework.beans.factory.annotation.Autowired
     void setAddressBooks(CustomerAddressBookService addressBooks) { this.addressBooks = addressBooks; }
@@ -84,21 +92,18 @@ public class CustomerService {
     public CustomerView create(CustomerCommand command) {
         var company = context.currentCompany();
         var store = context.currentStore();
-        var identity = validateDocument(command);
+        var identity = masterDocument(command);
         ensureUnique(company.getId(), identity.canonicalNumber(), null);
         if (command.member()) ensureUniqueMemberNumber(company.getId(), command.numMember(), null);
-        // Validate non-identity fields before making a central reservation.
+        // Validate the local profile before consuming its immutable code.
         var candidate = newCustomer(UUID.randomUUID(), company, command, identity);
-        // All create paths lock the code allocator before reservation rows (batch uses the same order).
+        // Individual and batch creation use the same code allocator.
         var clientCode = codes.nextClient(store);
         var memberCode = command.member() ? codes.nextMember(store) : null;
         candidate.assignClientCode(store.getId(), clientCode);
-        var approval = identities.reserve(company.getId(), store.getId(), null, identity, candidate);
-        var customer = newCustomer(approval.customerId(), company, command, identity);
-        customer.replaceAddresses(candidate.getAddresses());
-        customer.assignClientCode(store.getId(), clientCode);
-        customer = customers.save(customer);
-        identities.complete(approval, customer);
+        // The local customer is immediately usable while its identity is waiting to sync.
+        var customer = customers.save(candidate);
+        queueIdentity(customer, store.getId());
         Member member = null;
         if (command.member()) {
             member = new Member(customer, memberCode, LocalDate.now(clock));
@@ -118,35 +123,29 @@ public class CustomerService {
         var company = context.currentCompany();
         var store = context.currentStore();
         commands.forEach(this::rejectDirectMemberCreation);
-        commands.forEach(CustomerService::validateDocument);
+        commands.forEach(CustomerService::masterDocument);
         List<CustomerCommand> ordered = commands.stream()
                 .sorted(Comparator.comparing(
-                        command -> CustomerDocumentIdentity.normalizeNumber(command.documentNumber())))
+                        command -> PartyValues.document(command.documentNumber()), Comparator.nullsLast(Comparator.naturalOrder())))
                 .toList();
         var numbers = new java.util.HashSet<String>();
         ordered.forEach(command -> {
-            var identity = validateDocument(command);
-            if (!numbers.add(identity.canonicalNumber())) throw CustomerIdentityException.duplicate();
+            var identity = masterDocument(command);
+            if (identity.canonicalNumber() != null && !numbers.add(identity.canonicalNumber())) throw CustomerIdentityException.duplicate();
             ensureUnique(company.getId(), identity.canonicalNumber(), null);
             newCustomer(UUID.randomUUID(), company, command, identity);
         });
         List<String> reservedCodes = codes.nextClients(store, ordered.size());
         var pending = new java.util.ArrayList<Customer>(ordered.size());
-        var approvals = new java.util.ArrayList<CustomerIdentityCoordinator.Approval>(ordered.size());
         for (int index = 0; index < ordered.size(); index++) {
             CustomerCommand command = ordered.get(index);
-            var identity = validateDocument(command);
+            var identity = masterDocument(command);
             var candidate = newCustomer(UUID.randomUUID(), company, command, identity);
             candidate.assignClientCode(store.getId(), reservedCodes.get(index));
-            var approval = identities.reserve(company.getId(), store.getId(), null, identity, candidate);
-            approvals.add(approval);
-            var customer = newCustomer(approval.customerId(), company, command, identity);
-            customer.replaceAddresses(candidate.getAddresses());
-            customer.assignClientCode(store.getId(), reservedCodes.get(index));
-            pending.add(customer);
+            pending.add(candidate);
         }
         List<Customer> saved = customers.saveAll(pending);
-        for (int index = 0; index < saved.size(); index++) identities.complete(approvals.get(index), saved.get(index));
+        saved.forEach(customer -> queueIdentity(customer, store.getId()));
         return saved.stream().map(this::view).toList();
     }
 
@@ -157,27 +156,12 @@ public class CustomerService {
         var previousAddresses = customer.getAddresses();
         var requestedAddresses = CustomerAddressBookService.prepareUpdate(customer,
                 command.addresses(), command.expectedVersion(), command.address(), command.phone(), command.email(), command.notes());
-        DocumentType canonicalType;
-        String canonicalNumber;
-        try {
-            canonicalType = CustomerDocumentIdentity.canonicalType(command.documentType());
-            canonicalNumber = CustomerDocumentIdentity.normalizeNumber(command.documentNumber());
-        } catch (IllegalArgumentException exception) {
-            throw CustomerIdentityException.invalid();
-        }
-        boolean identityChanged = canonicalType != CustomerDocumentIdentity.canonicalType(customer.getDocumentType())
-                || !canonicalNumber.equals(CustomerDocumentIdentity.normalizeNumber(customer.getDocumentNumber()));
-        CustomerIdentityCoordinator.Approval approval = null;
-        if (identityChanged) {
-            var identity = validateDocument(command);
-            ensureUnique(context.currentCompany().getId(), canonicalNumber, id);
-            // A legacy record can be registered with a corrected, valid identity. Never attach
-            // it to another central customer merely because a number matches.
-            var candidate = newCustomer(id, context.currentCompany(), command, identity);
-            candidate.replaceAddresses(requestedAddresses);
-            candidate.assignClientCode(customer.getClientCodeStoreId(), customer.getClientId());
-            approval = identities.reserve(context.currentCompany().getId(), context.currentStore().getId(), customer, identity, candidate);
-        }
+        var identity = masterDocument(command);
+        DocumentType canonicalType = identity.canonicalType();
+        String canonicalNumber = identity.canonicalNumber();
+        boolean identityChanged = canonicalType != customer.getDocumentType()
+                || !java.util.Objects.equals(canonicalNumber, PartyValues.document(customer.getDocumentNumber()));
+        if (identityChanged) ensureUnique(context.currentCompany().getId(), canonicalNumber, id);
         ensureUniqueMemberNumber(context.currentCompany().getId(), command.numMember(), id);
         Member member = members.findByCustomerIdAndCompanyId(id, context.currentCompany().getId())
                 .orElse(null);
@@ -209,7 +193,7 @@ public class CustomerService {
         } else if (member != null && member.isActive()) {
             memberLoyalty.deactivateMember(member);
         }
-        if (approval != null) identities.complete(approval, customer);
+        queueIdentity(customer, context.currentStore().getId());
         customers.flush(); // Return the committed optimistic version used by subsequent address edits.
         return view(customer, member);
     }
@@ -220,19 +204,18 @@ public class CustomerService {
         var company = context.currentCompany();
         var customer = customers.findLockedByIdAndCompanyId(id, company.getId())
                 .orElseThrow(() -> new IllegalArgumentException("Cliente no encontrado"));
-        if (customer.getSaasCustomerId() != null) return view(customer);
         CustomerDocumentIdentity identity;
-        try { identity = CustomerDocumentIdentity.validate(customer.getDocumentType(), customer.getDocumentNumber()); }
+        try { identity = new CustomerDocumentIdentity(customer.getDocumentType(), customer.getDocumentNumber()); }
         catch (IllegalArgumentException exception) { throw CustomerIdentityException.invalid(); }
         ensureUnique(company.getId(), identity.canonicalNumber(), id);
         var approval = identities.reserve(company.getId(), context.currentStore().getId(), customer, identity, customer);
         identities.complete(approval, customer);
+        if (identityQueue != null) identityQueue.acknowledge(id);
         return view(customer);
     }
 
-    private static CustomerDocumentIdentity validateDocument(CustomerCommand command) {
-        try { return CustomerDocumentIdentity.validate(command.documentType(), command.documentNumber()); }
-        catch (IllegalArgumentException exception) { throw CustomerIdentityException.invalid(); }
+    private static CustomerDocumentIdentity masterDocument(CustomerCommand command) {
+        return new CustomerDocumentIdentity(command.documentType(), command.documentNumber());
     }
 
     private static Customer newCustomer(UUID id, com.tpverp.backend.organization.Company company,
@@ -341,6 +324,7 @@ public class CustomerService {
     }
 
     private void ensureUnique(UUID companyId, String number, UUID currentId) {
+        if (number == null) return;
         customers.findByCompanyAndNormalizedDocument(companyId, number)
                 .filter(value -> !value.getId().equals(currentId))
                 .ifPresent(value -> {
@@ -516,7 +500,7 @@ public class CustomerService {
                     : BigDecimal.ZERO.setScale(2);
             return new CustomerView(
                     customer.getId(), customer.getVersion(), customer.getClientId(), customer.getFiscalName(),
-                    CustomerDocumentIdentity.canonicalType(customer.getDocumentType()),
+                    customer.getDocumentType() == null ? null : CustomerDocumentIdentity.canonicalType(customer.getDocumentType()),
                     customer.getDocumentNumber(), customer.getFiscalAddress(),
                     customer.getPhone(), customer.getEmail(), customer.getNotes(),
                     activeMember ? CustomerRate.MEMBER : customer.getRate(),

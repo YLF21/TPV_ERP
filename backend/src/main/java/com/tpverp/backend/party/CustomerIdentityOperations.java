@@ -42,7 +42,7 @@ public class CustomerIdentityOperations {
                         || previous.creating() != creating
                         || (!creating && !customerId.equals(previous.customerId()))
                         || previous.documentType() != identity.canonicalType()
-                        || !previous.documentNumber().equals(identity.canonicalNumber())
+                        || !Objects.equals(previous.documentNumber(), identity.canonicalNumber())
                         || !Objects.equals(expectedId, previous.expectedCustomerId())
                         || !Objects.equals(revision, previous.expectedRevision())) {
                     throw CustomerIdentityException.conflict();
@@ -57,7 +57,7 @@ public class CustomerIdentityOperations {
                         creating,document_type,document_number,expected_customer_id,expected_revision,state)
                     values (?,?,?,?,?,?,?,?,?, 'PENDING')
                     """, operation.operationId(), companyId, storeId, operation.customerId(), creating,
-                    identity.canonicalType().name(), identity.canonicalNumber(), expectedId, revision);
+                    identity.canonicalType() == null ? null : identity.canonicalType().name(), identity.canonicalNumber(), expectedId, revision);
             return operation;
             });
         } catch (DuplicateKeyException exception) {
@@ -113,7 +113,7 @@ public class CustomerIdentityOperations {
     private static Operation map(ResultSet row, int index) throws SQLException {
         return new Operation(row.getObject("operation_id", UUID.class), row.getObject("company_id", UUID.class),
                 row.getObject("store_id", UUID.class), row.getObject("customer_id", UUID.class), row.getBoolean("creating"),
-                DocumentType.valueOf(row.getString("document_type")), row.getString("document_number"),
+                row.getString("document_type") == null ? null : DocumentType.valueOf(row.getString("document_type")), row.getString("document_number"),
                 row.getObject("expected_customer_id", UUID.class), row.getObject("expected_revision", Long.class), row.getString("state"));
     }
 

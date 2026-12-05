@@ -19,7 +19,17 @@ final class PartyValues {
     }
 
     static String document(String value) {
-        return required(value, "numeroDocumento").toUpperCase(Locale.ROOT);
+        String normalized = value == null ? null : value.trim().replace(" ", "").replace("-", "").toUpperCase(Locale.ROOT);
+        if (normalized == null || normalized.isEmpty()) return null;
+        if (normalized.length() > 64) throw CustomerIdentityException.invalid();
+        return normalized;
+    }
+
+    static String supplierDocument(String value) {
+        if (document(value) == null) return null;
+        String normalized = value.trim().toUpperCase(Locale.ROOT);
+        if (normalized.length() > 64) throw CustomerIdentityException.invalid();
+        return normalized;
     }
 
     static BigDecimal money(BigDecimal value) {

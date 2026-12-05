@@ -411,25 +411,19 @@ public final class DesktopMigrationSession implements AutoCloseable {
                         }
                     }
                     String documentType = resolved == null ? firstText(row.result(), "targetDocumentType") : resolved.resolvedDocumentType();
-                    String documentNumber = resolved == null ? firstText(row.result(), "targetDocumentNumber", "CIF", "NumeroIVA") : resolved.resolvedDocumentNumber();
+                    String documentNumber = resolved == null ? DesktopPartyDocument.number(row.result()) : resolved.resolvedDocumentNumber();
                     if (decision != null) { documentType = decision.documentType(); documentNumber = decision.documentNumber(); }
-                    if (DesktopMigrationTransform.blank(documentType)) {
-                        issues.merge("FISCAL_DOCUMENT_TYPE_REQUIRED", 1L, Long::sum); blocked = true;
-                        evidence.add("FISCAL_DOCUMENT_TYPE_REQUIRED", row.sourceRowId(), "targetDocumentType");
+                    documentNumber = DesktopPartyDocument.nullable(documentNumber);
+                    documentType = documentNumber == null ? null : DesktopPartyDocument.nullable(documentType);
+                    if (!DesktopPartyDocument.storable(tableName, documentType, documentNumber)) {
+                        issues.merge("FISCAL_DOCUMENT_INVALID", 1L, Long::sum); blocked = true;
+                        evidence.add("FISCAL_DOCUMENT_INVALID", row.sourceRowId(), "targetDocumentNumber");
                     }
-                    if (DesktopMigrationTransform.blank(documentNumber)) {
-                        issues.merge("FISCAL_DOCUMENT_NUMBER_REQUIRED", 1L, Long::sum); blocked = true;
-                        evidence.add("FISCAL_DOCUMENT_NUMBER_REQUIRED", row.sourceRowId(), "targetDocumentNumber");
-                    }
-                    if (!DesktopMigrationTransform.blank(documentType) && !DesktopMigrationTransform.blank(documentNumber)) try {
-                        if (!DesktopPartyReviews.validFiscal(tableName,documentType,documentNumber)) {
-                            issues.merge("FISCAL_DOCUMENT_INVALID",1L,Long::sum); blocked=true;
-                            evidence.add("FISCAL_DOCUMENT_INVALID",row.sourceRowId(),"targetDocumentNumber");
-                        }
+                    if (documentNumber != null) try {
                         String writtenDocument = documentNumber.strip().toUpperCase(Locale.ROOT);
                         String documentKey = "cliente".equals(tableName) ? customerDocumentKey(writtenDocument) : writtenDocument;
                         documents.setString(1, tableName);
-                        documents.setString(2, "cliente".equals(tableName) ? "" : documentType.strip().toUpperCase(Locale.ROOT));
+                        documents.setString(2, documentType == null || "cliente".equals(tableName) ? "" : documentType.strip().toUpperCase(Locale.ROOT));
                         documents.setString(3, documentKey); documents.setString(4, decision == null ? row.sourceRowId() : decision.primary()); documents.addBatch();
                     } catch (SQLException exception) { throw DesktopMigrationTransform.invalid("SIMULATION_FAILED"); }
                 }

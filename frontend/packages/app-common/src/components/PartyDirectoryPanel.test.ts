@@ -123,6 +123,14 @@ describe("PartyDirectoryPanel", () => {
       .toEqual(["country", "preferredCommercialChannelId"]);
   });
 
+  it("accepts a customer or supplier without a tax document at registration", () => {
+    const form = { ...emptyPartyForm, name: "Tercero pendiente", documentNumber: "" };
+    expect(validatePartyForm(form, false)).toEqual([]);
+    expect(validatePartyForm(form, true)).toEqual([]);
+    expect(buildPartyRequest(form, false).documentNumber).toBe("");
+    expect(buildPartyRequest(form, true).documentNumber).toBe("");
+  });
+
   it("explicitly clears an existing credit limit when the field is empty", () => {
     expect(buildPartyRequest({
       ...emptyPartyForm, name: "Cliente sin límite", documentNumber: "1", creditLimit: ""

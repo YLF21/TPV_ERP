@@ -1,10 +1,12 @@
 package com.tpverp.backend.verifactu;
 
 import com.tpverp.backend.document.CommercialDocument;
+import com.tpverp.backend.document.CommercialDocumentType;
 import com.tpverp.backend.document.DocumentLine;
 import com.tpverp.backend.document.DocumentPayment;
 import com.tpverp.backend.organization.SpanishTaxId;
 import com.tpverp.backend.party.Customer;
+import com.tpverp.backend.party.CustomerDocumentIdentity;
 import com.tpverp.backend.party.FiscalAddress;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.Comparator;
@@ -64,8 +66,16 @@ public class FiscalSnapshotFactory {
         }
         var value = new LinkedHashMap<String, Object>();
         value.put("id", customer.getId().toString());
-        value.put("tipoDocumento", customer.getDocumentType().name());
-        value.put("numeroDocumento", customer.getDocumentNumber());
+        value.put("tipoDocumento", customer.getDocumentType() == null ? null : customer.getDocumentType().name());
+        var number = customer.getDocumentNumber();
+        boolean invoice = document.getTipo() == CommercialDocumentType.FACTURA_VENTA
+                || document.getTipo() == CommercialDocumentType.RECTIFICATIVA_VENTA;
+        value.put("numeroDocumento", invoice && number != null
+                ? CustomerDocumentIdentity.normalizeNumber(number) : number);
+        if (document.getTipo() == CommercialDocumentType.TICKET) {
+            // A customer selected for loyalty on a ticket has not been identified for invoicing.
+            value.put("destinatarioFiscal", false);
+        }
         value.put("nombreFiscal", customer.getFiscalName());
         value.put("direccion", address(com.tpverp.backend.document.DocumentCustomerContact.addressFor(document, customer)));
         return value;
