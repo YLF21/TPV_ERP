@@ -450,7 +450,7 @@ class SupportInterventionPostgreSqlTest {
         assertThat(support.notifications()).extracting(AdminNotificationResponse::id).doesNotContain(notification);
         apply(ticket,closed,"REOPEN",null);
         assertThat(support.notifications()).extracting(AdminNotificationResponse::id).contains(notification);
-        assertThat(support.status().expectedMigration()).isEqualTo("V92__communication_company_audience");
+        assertThat(support.status().expectedMigration()).isEqualTo("V93__optional_erp_customer_identity");
     }
 
     @Test
