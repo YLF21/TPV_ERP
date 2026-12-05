@@ -32,7 +32,7 @@ describe("Party directory applied filter chips", () => {
     expect(rows).toHaveLength(3);
     rows[0].focus();
     const requests = vi.mocked(apiRequest).mock.calls.length;
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     fireEvent.keyDown(rows[0], { key: "ArrowDown" });
     expect(document.activeElement).toBe(rows[1]);
     expect(rows[1]).toHaveClass("selected");

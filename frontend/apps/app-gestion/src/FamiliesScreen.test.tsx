@@ -199,8 +199,8 @@ describe("FamiliesScreen", () => {
       "gestion-families-products-column",
     );
     expect(getComputedStyle(workspace!).display).toBe("grid");
-    expect(getComputedStyle(workspace!).gridTemplateColumns).toBe(
-      "minmax(300px, 1fr) minmax(0, 2fr)",
+    expect(getComputedStyle(workspace!).gridTemplateColumns).toMatch(
+      /^minmax\(300px, 1fr\) minmax\(0(?:px)?, 2fr\)$/,
     );
     expect(getComputedStyle(workspace!).gridRowStart).toBe("3");
     expect(await screen.findByRole("table")).toHaveClass(

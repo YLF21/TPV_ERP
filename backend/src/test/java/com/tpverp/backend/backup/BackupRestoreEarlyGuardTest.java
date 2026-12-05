@@ -2,6 +2,8 @@ package com.tpverp.backend.backup;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.assertThat;
+import com.tpverp.backend.disasterrecovery.DisasterRecoveryEarlyGuard;
+import com.tpverp.backend.servertransfer.ServerTransferEarlyGuard;
 import com.tpverp.backend.verifactu.TestBundleEarlyGuard;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -11,8 +13,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.SpringApplication;
+import org.springframework.boot.EnvironmentPostProcessor;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.boot.context.config.ConfigDataEnvironmentPostProcessor;
+import org.springframework.core.io.support.SpringFactoriesLoader;
 
 class BackupRestoreEarlyGuardTest {
     @TempDir Path temp;
@@ -76,6 +80,17 @@ class BackupRestoreEarlyGuardTest {
         var environment = new MockEnvironment().withProperty("spring.profiles.active", "production");
         environment.setActiveProfiles("production");
         new BackupRestoreEarlyGuard().postProcessEnvironment(environment, new SpringApplication());
+    }
+
+    @Test
+    void registersAllEarlyGuardsWithSpringFactories() {
+        var processors = SpringFactoriesLoader.loadFactoryNames(
+                EnvironmentPostProcessor.class, getClass().getClassLoader());
+        assertThat(processors).contains(
+                TestBundleEarlyGuard.class.getName(),
+                DisasterRecoveryEarlyGuard.class.getName(),
+                BackupRestoreEarlyGuard.class.getName(),
+                ServerTransferEarlyGuard.class.getName());
     }
 
     private static void write(Path path, String phase) throws Exception {
