@@ -192,6 +192,16 @@ class CustomerIdentityFlowPostgreSqlTest {
     }
 
     @Test
+    void explicitRegistrationConsumesThePendingPublicationForTheSameLocalCustomer() {
+        var created = service.create(command("00000001R"));
+        service.registerIdentity(created.id());
+        queue.publishPending();
+        assertThat(count("customer_identity_queue", "company_id")).isZero();
+        assertThat(count("sync_outbox", "empresa_id")).isEqualTo(1);
+        assertThat(states()).containsExactly("LOCAL_COMMITTED");
+    }
+
+    @Test
     void explicitAssociationFailureRetainsLocalMasterAndDurableCancellation() {
         var created = service.create(command("00000001R"));
         doThrow(new IllegalStateException("forced-outbox-failure")).when(outbox).enqueue(any());
@@ -200,6 +210,7 @@ class CustomerIdentityFlowPostgreSqlTest {
         assertThat(count("cliente", "empresa_id")).isEqualTo(1);
         assertThat(count("sync_outbox", "empresa_id")).isZero();
         assertThat(states()).containsExactly("CANCEL_PENDING");
+        assertThat(count("customer_identity_queue", "company_id")).isEqualTo(1);
         assertThat(customers.findById(created.id()).orElseThrow().getSaasCustomerId()).isNull();
         reset(outbox);
     }

@@ -71,10 +71,10 @@ public final class MigrationResolutionTemplateGenerator {
             switch (row.table()) {
                 case "cliente" -> customers.add(party(
                         LegacyMasterRowMappers.customer(row),
-                        MigrationResolutionTemplate.PartyKind.CUSTOMER));
+                        MigrationResolutionTemplate.PartyKind.CUSTOMER, includeMissing));
                 case "proveedor" -> suppliers.add(party(
                         LegacyMasterRowMappers.supplier(row),
-                        MigrationResolutionTemplate.PartyKind.SUPPLIER));
+                        MigrationResolutionTemplate.PartyKind.SUPPLIER, includeMissing));
                 case "articulo" -> products.add(product(LegacyMasterRowMappers.product(row)));
                 default -> throw new IllegalArgumentException("RESOLUTION_ENTITY_INVALID");
             }
@@ -160,22 +160,24 @@ public final class MigrationResolutionTemplateGenerator {
 
     private static PartyDraft party(
             LegacyCustomer party,
-            MigrationResolutionTemplate.PartyKind kind) {
+            MigrationResolutionTemplate.PartyKind kind, boolean legacy) {
         return new PartyDraft(
                 kind,
                 party.id(),
                 displayName(party.spanishName(), party.chineseName(), party.id()),
-                DesktopPartyDocument.number(Map.of("CIF", party.fiscalIdentifier().orElse(""), "NumeroIVA", party.vatIdentifier().orElse(""))));
+                legacy ? party.fiscalIdentifier().or(() -> party.vatIdentifier()).orElse(null)
+                        : DesktopPartyDocument.number(Map.of("CIF", party.fiscalIdentifier().orElse(""), "NumeroIVA", party.vatIdentifier().orElse(""))));
     }
 
     private static PartyDraft party(
             LegacySupplier party,
-            MigrationResolutionTemplate.PartyKind kind) {
+            MigrationResolutionTemplate.PartyKind kind, boolean legacy) {
         return new PartyDraft(
                 kind,
                 party.id(),
                 displayName(party.spanishName(), party.chineseName(), party.id()),
-                DesktopPartyDocument.number(Map.of("CIF", party.fiscalIdentifier().orElse(""), "NumeroIVA", party.vatIdentifier().orElse(""))));
+                legacy ? party.fiscalIdentifier().or(() -> party.vatIdentifier()).orElse(null)
+                        : DesktopPartyDocument.number(Map.of("CIF", party.fiscalIdentifier().orElse(""), "NumeroIVA", party.vatIdentifier().orElse(""))));
     }
 
     private static ProductDraft product(LegacyProduct product) {

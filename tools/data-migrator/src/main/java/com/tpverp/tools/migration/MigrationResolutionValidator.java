@@ -47,7 +47,7 @@ public final class MigrationResolutionValidator {
             throw invalid("RESOLUTION_SOURCE_MISMATCH");
         }
         List<MigrationResolutionTemplate.PartyConflict> parties = validateParties(
-                expected.parties().stream().filter(party -> party.currentDocumentNumber() != null
+                expected.parties().stream().filter(party -> DesktopPartyDocument.nullable(party.currentDocumentNumber()) != null
                         || supplied.parties().stream().anyMatch(value -> value.token().equals(party.token()))).toList(), supplied.parties(), reserved);
         List<MigrationResolutionTemplate.ProductIdentifierConflict> products = validateProducts(
                 expected.productIdentifiers(), supplied.productIdentifiers());

@@ -101,7 +101,7 @@ public class CustomerService {
         var clientCode = codes.nextClient(store);
         var memberCode = command.member() ? codes.nextMember(store) : null;
         candidate.assignClientCode(store.getId(), clientCode);
-        // A master is local-first. Central association is a separate explicit operation.
+        // The local customer is immediately usable while its identity is waiting to sync.
         var customer = customers.save(candidate);
         queueIdentity(customer, store.getId());
         Member member = null;
@@ -210,20 +210,16 @@ public class CustomerService {
         ensureUnique(company.getId(), identity.canonicalNumber(), id);
         var approval = identities.reserve(company.getId(), context.currentStore().getId(), customer, identity, customer);
         identities.complete(approval, customer);
+        if (identityQueue != null) identityQueue.acknowledge(id);
         return view(customer);
     }
 
-    private record MasterDocument(DocumentType canonicalType, String canonicalNumber) { }
-
-    private static MasterDocument masterDocument(CustomerCommand command) {
-        String number = PartyValues.document(command.documentNumber());
-        DocumentType type = number == null || command.documentType() == null ? null
-                : CustomerDocumentIdentity.canonicalType(command.documentType());
-        return new MasterDocument(type, number);
+    private static CustomerDocumentIdentity masterDocument(CustomerCommand command) {
+        return new CustomerDocumentIdentity(command.documentType(), command.documentNumber());
     }
 
     private static Customer newCustomer(UUID id, com.tpverp.backend.organization.Company company,
-            CustomerCommand command, MasterDocument identity) {
+            CustomerCommand command, CustomerDocumentIdentity identity) {
         var customer = new Customer(id, company, command.fiscalName(), identity.canonicalType(), identity.canonicalNumber(),
                 command.address(), command.phone(), command.email(), command.notes(), CustomerRate.VENTA, command.discount());
         customer.updateProfile(command.birthday(), command.gender(), command.commercialConsent(), command.preferredCommercialChannelId());

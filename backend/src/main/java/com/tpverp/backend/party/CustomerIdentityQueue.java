@@ -56,7 +56,7 @@ public class CustomerIdentityQueue {
                     var identity = new CustomerDocumentIdentity(customer.getDocumentType(), customer.getDocumentNumber());
                     var approval = identities.reserve(item.companyId(), item.storeId(), customer, identity, customer);
                     identities.complete(approval, customer);
-                    jdbc.update("delete from customer_identity_queue where customer_id = ?", item.customerId());
+                    acknowledge(item.customerId());
                 });
             } catch (CustomerIdentityException failure) {
                 defer(item, failure.getMessage());
@@ -66,6 +66,10 @@ public class CustomerIdentityQueue {
                 defer(item, "CUSTOMER_IDENTITY_RETRY");
             }
         }
+    }
+
+    void acknowledge(UUID customerId) {
+        jdbc.update("delete from customer_identity_queue where customer_id = ?", customerId);
     }
 
     private void defer(Pending item, String code) {

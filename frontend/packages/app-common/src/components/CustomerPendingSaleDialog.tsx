@@ -1084,6 +1084,9 @@ export function CustomerPendingSaleDialog({
         closeDisabled={hasCardEffect}
         busy={submitting || quoteLoading || queryingOperationId !== null}
         error={standardError}
+        errorAction={fiscalIdentityError && onEditFiscalCustomer ? <button type="button"
+          className="erp-dialog-action-confirm" onClick={onEditFiscalCustomer}>
+          {t("party.invoiceTaxId.editCustomer")}</button> : undefined}
         allowAdd={!disabled && !submitting && !quoteLoading && quoteReady
           && !uncertain && !cardFinalFailure && !createDurable && summary.pendingCents > 0}
         onAdd={addStandardPayment}
@@ -1101,8 +1104,6 @@ export function CustomerPendingSaleDialog({
             : "CONFIRM_AND_PAY",
         )}
       />
-      {fiscalIdentityError && onEditFiscalCustomer && <button type="button" className="erp-dialog-action-confirm"
-        onClick={onEditFiscalCustomer}>{t("party.invoiceTaxId.editCustomer")}</button>}
       {standardPaymentAuthorizationOpen && <div
         className="sale-action-overlay sale-mutation-authorization-overlay"
         role="presentation"
