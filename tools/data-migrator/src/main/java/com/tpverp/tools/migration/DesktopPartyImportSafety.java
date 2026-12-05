@@ -184,10 +184,15 @@ final class DesktopPartyImportSafety {
         var notes = new StringBuilder(Objects.toString(mapped(value,"targetComments","Observacion"), ""));
         // Labels and secondary contact information remain visible within the native address entry.
         for (String field : value.containsKey("targetComments") ? List.<String>of() : branch ? List.of("NombreES","NombreCN","PersonaContacto","Telefono2","Fax","Web","IM","Pais")
-                : List.of("NombreCN","Telefono2","Fax","Web","IM","Pais","PersonaContacto","BancoCuentaNo","DescuentoExtra","FacturaDescuento","ReglaIVA","IVAClase","NumeroIVA","TarjetaSocioID")) {
+                : List.of("NombreCN","Telefono2","Fax","Web","IM","Pais","PersonaContacto","BancoCuentaNo","DescuentoExtra","FacturaDescuento","ReglaIVA","IVAClase","TarjetaSocioID")) {
             String part = text(value,field);
             if (countryOmitted && "Pais".equals(field)) continue;
             if (part != null) notes.append("\nMigracion de datos - ").append(field).append(": ").append(part);
+        }
+        if (!branch) for (String field : List.of("CIF", "NumeroIVA")) {
+            String original = row.source().get(field);
+            if (original != null && !original.isBlank())
+                notes.append("\nMigracion de datos - ").append(field).append(" original: ").append(original);
         }
         boolean resolved = country == null ? countryName == null : country.matches("[A-Za-z]{2}");
         return new Address(address,mapped(value,"targetPhone","Telefono"),mapped(value,"targetEmail","Email"),notes.isEmpty()?null:notes.toString().strip(),resolved);

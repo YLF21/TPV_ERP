@@ -325,9 +325,9 @@ class DesktopMigrationSessionTest {
             JsonNode simulated = json.valueToTree(session.simulate(plan, null));
             assertEquals(2, issueCount(simulated, "CUSTOMER_DOCUMENT_COLLISION"));
             assertEquals(2, issueCount(simulated, "SUPPLIER_DOCUMENT_COLLISION"));
-            // All seven fixture numbers are intentionally malformed, even the three without a collision.
-            assertEquals(7, issueCount(simulated, "FISCAL_DOCUMENT_INVALID"));
-            assertEquals(7, simulated.at("/counts/blocked").asLong());
+            // Pending fiscal values are accepted; actual collisions remain blocked.
+            assertEquals(0, issueCount(simulated, "FISCAL_DOCUMENT_INVALID"));
+            assertEquals(4, simulated.at("/counts/blocked").asLong());
             JsonNode customers = json.valueToTree(session.dispatch("ROWS", json.valueToTree(Map.of("table", "cliente", "plan", plan))));
             assertTrue(customers.at("/rows/0/issues").toString().contains("CUSTOMER_DOCUMENT_COLLISION"));
             JsonNode suppliers = json.valueToTree(session.dispatch("ROWS", json.valueToTree(Map.of("table", "proveedor", "plan", plan))));
@@ -382,12 +382,12 @@ class DesktopMigrationSessionTest {
                     [{"id":"ct","type":"FIELD_MAPPING","table":"cliente","constantValue":"NIF","targetField":"targetDocumentType"},
                      {"id":"st","type":"FIELD_MAPPING","table":"proveedor","constantValue":"CIF","targetField":"targetDocumentType"}]
                     """);
-            JsonNode resolution = json.valueToTree(session.resolutions()); assertEquals(1, resolution.path("parties").size());
+            JsonNode resolution = json.valueToTree(MigrationResolutionTemplateGenerator.legacyInventory().generate(archive, session.sourceSha256())); assertEquals(1, resolution.path("parties").size());
             JsonNode incomplete = json.valueToTree(session.simulate(plan, resolution));
             assertFalse(incomplete.path("accepted").asBoolean());
-            assertTrue(incomplete.path("pendingResolutions").asLong() > 0);
+            assertEquals(0, incomplete.path("pendingResolutions").asLong());
             assertTrue(incomplete.path("issues").toString().contains("RESOLUTION_VALUE_REQUIRED"));
-            assertTrue(incomplete.path("issues").toString().contains("TECHNICIAN_RESOLUTIONS_REQUIRED"));
+            assertFalse(incomplete.path("issues").toString().contains("TECHNICIAN_RESOLUTIONS_REQUIRED"));
             assertThrows(IllegalArgumentException.class, () -> session.validatedResolution(resolution));
             var party = (tools.jackson.databind.node.ObjectNode) resolution.path("parties").get(0);
             party.put("resolvedDocumentType", "nif"); party.put("resolvedDocumentNumber", " a-1 ");

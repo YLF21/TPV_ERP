@@ -49,7 +49,7 @@ public class CustomerIdentitySaasClient {
             payload.put("operationId", operation.operationId());
             payload.put("expectedCustomerId", operation.expectedCustomerId());
             payload.put("expectedRevision", operation.expectedRevision());
-            payload.put("documentType", operation.documentType().name());
+            payload.put("documentType", operation.documentType() == null ? null : operation.documentType().name());
             payload.put("documentNumber", operation.documentNumber());
             payload.put("profile", profile);
             var response = send("/api/v1/customer-identities/reservations", payload);
@@ -58,8 +58,8 @@ public class CustomerIdentitySaasClient {
                     || value.customerId() == null || value.revision() == null
                     || value.revision() != (operation.expectedRevision() == null
                         ? 1L : Math.addExact(operation.expectedRevision(), 1L))
-                    || !operation.documentType().name().equals(value.documentType())
-                    || !operation.documentNumber().equals(value.documentNumber())
+                    || !Objects.equals(operation.documentType() == null ? null : operation.documentType().name(), value.documentType())
+                    || !Objects.equals(operation.documentNumber(), value.documentNumber())
                     || (operation.expectedCustomerId() != null
                         && !operation.expectedCustomerId().equals(value.customerId()))) {
                 throw CustomerIdentityException.unavailable();
@@ -180,7 +180,7 @@ public class CustomerIdentitySaasClient {
         if (profile == null || profile.customerId() == null || profile.revision() == null || profile.revision() < 0
                 || profile.active() == null) throw CustomerIdentityException.unavailable();
         try {
-            var identity = CustomerDocumentIdentity.validate(profile.documentType(), profile.documentNumber());
+            var identity = CustomerDocumentIdentity.registration(profile.documentType(), profile.documentNumber());
             if (identity.canonicalType() != profile.documentType()
                     || !identity.canonicalNumber().equals(profile.documentNumber())) throw CustomerIdentityException.unavailable();
             length(profile.centralCode(), 40, true);

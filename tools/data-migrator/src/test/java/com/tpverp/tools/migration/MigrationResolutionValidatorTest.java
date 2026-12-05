@@ -184,7 +184,7 @@ class MigrationResolutionValidatorTest {
                 voucher("1", "SHARED-VOUCHER", "5.0000", "10"),
                 voucher("2", "shared-voucher", "7.0000", "11")));
         MasterDataTestFixtures.createArchive(archive, tables);
-        var generator = new MigrationResolutionTemplateGenerator();
+        var generator = MigrationResolutionTemplateGenerator.legacyInventory();
         return new Fixture(
                 archive,
                 generator.generate(archive, "A".repeat(64)),

@@ -8,7 +8,9 @@ import {
   type PendingCommercialDocumentPrintSnapshot,
   type TicketPrintOutcome,
 } from "../sale/ticketPrinting";
-import type { LocaleCode, TerminalContext } from "../types";
+import type { LocaleCode, TerminalContext, UserSession } from "../types";
+import { SaleCustomerEditDialog } from "./SaleCustomerEditDialog";
+import { invoicePartyTaxIdErrorKey } from "./invoicePartyTaxIdError";
 import {
   saleOperationAuthorizationComplete,
   saleOperationCredentials,
@@ -39,6 +41,7 @@ type Customer = {
 
 type Props = {
   token?: string;
+  session?: UserSession;
   locale: LocaleCode;
   terminalContext: TerminalContext;
   currentUsername?: string;
@@ -65,6 +68,7 @@ function printInvoiceByDefault(
 
 export function SaleTicketInvoiceDialog({
   token,
+  session,
   locale,
   terminalContext,
   currentUsername = "",
@@ -104,6 +108,8 @@ export function SaleTicketInvoiceDialog({
   const [authorizerPassword, setAuthorizerPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [fiscalIdentityError, setFiscalIdentityError] = useState(false);
+  const [editingFiscalCustomer, setEditingFiscalCustomer] = useState(false);
   const [message, setMessage] = useState("");
   const [pendingPrintDocument, setPendingPrintDocument] =
     useState<PendingCommercialDocumentPrintSnapshot | null>(null);
@@ -168,6 +174,7 @@ export function SaleTicketInvoiceDialog({
     focusAfterTicketLoadRef.current = focusAfterLoad;
     setBusy(true);
     setError("");
+    setFiscalIdentityError(false);
     setMessage("");
     setSelectedCustomer(null);
     setCustomerId("");
@@ -331,6 +338,7 @@ export function SaleTicketInvoiceDialog({
     if (!pendingPrintInvoiceId || busy) return;
     setBusy(true);
     setError("");
+    setFiscalIdentityError(false);
     try {
       if (await outputInvoice(pendingPrintInvoiceId, pendingPrintDocument)) {
         setMessage(t("sale.ticketInvoice.success"));
@@ -349,6 +357,7 @@ export function SaleTicketInvoiceDialog({
       )) return;
     setBusy(true);
     setError("");
+    setFiscalIdentityError(false);
     try {
       const result = await apiRequest<Ticket>(
         `/tickets/${encodeURIComponent(ticket.id)}/invoice`, {
@@ -371,9 +380,12 @@ export function SaleTicketInvoiceDialog({
       }
     } catch (failure) {
       setAuthorizerPassword("");
+      const taxIdError = invoicePartyTaxIdErrorKey(failure);
+      setFiscalIdentityError(Boolean(taxIdError));
       setError(failure instanceof ApiError
           && failure.problem?.code === "TICKET_ALREADY_INVOICED"
         ? t("sale.ticketInvoice.error.alreadyInvoiced")
+        : taxIdError ? t(taxIdError)
         : failure instanceof Error
           ? failure.message
           : t("sale.ticketInvoice.error.convert"));
@@ -539,6 +551,8 @@ export function SaleTicketInvoiceDialog({
             />
           </>}
         {error && <p className="sale-error" role="alert">{error}</p>}
+        {fiscalIdentityError && session && customerId && <button type="button" disabled={busy}
+          onClick={() => setEditingFiscalCustomer(true)}>{t("party.invoiceTaxId.editCustomer")}</button>}
         {message && <p className="sale-status" role="status">{message}</p>}
           </div>
         <footer className="sale-ticket-operation-footer erp-dialog-actions-row">
@@ -623,6 +637,15 @@ export function SaleTicketInvoiceDialog({
         selectCustomer({ ...customer, active: true });
         setCustomerListOpen(false);
         queueMicrotask(() => customerSearchRef.current?.focus());
+      }} />}
+    {editingFiscalCustomer && session && customerId && <SaleCustomerEditDialog locale={locale} session={session}
+      customerId={customerId} onCancel={() => setEditingFiscalCustomer(false)} onCreated={(updated) => {
+        setSelectedCustomer({ id: updated.id, clientId: updated.clientId, fiscalName: updated.fiscalName,
+          documentNumber: updated.documentNumber, active: updated.active });
+        setEditingFiscalCustomer(false);
+        setFiscalIdentityError(false);
+        setError("");
+        queueMicrotask(() => createInvoiceRef.current?.focus());
       }} />}
     </>
   );

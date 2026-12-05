@@ -54,7 +54,7 @@ final class OrphanBootstrapSessionCloser {
                     select coalesce(max(case when version ~ '^[0-9]+$' then version::integer end),0)
                     from flyway_schema_history where success
                     """));
-            if ((schema != 308 && schema != 309)
+            if ((schema != 308 && schema != 309 && schema != 310)
                     || number(connection, "select count(*) from flyway_schema_history where not success") != 0)
                 fail("SCHEMA_UNSUPPORTED");
             Instant now;

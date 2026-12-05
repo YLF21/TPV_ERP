@@ -284,6 +284,15 @@ class VerifactuXmlServiceTest {
     }
 
     @Test
+    void ordinaryTicketDoesNotSendAnUnverifiedPartyDocumentAsFiscalIdentification() {
+        var snapshot = new LinkedHashMap<>(snapshot(Map.of()));
+        snapshot.put("cliente", Map.of("numeroDocumento", "PENDIENTE", "nombreFiscal", "Cliente",
+                "destinatarioFiscal", false));
+        var xml = service().batchXml(request(fiscalRecord(FiscalDocumentType.F2, "T-1", snapshot), "Company SL"));
+        assertThat(xml).doesNotContain("<sf:Destinatarios>", "PENDIENTE");
+    }
+
+    @Test
     void enviaElDniDelDestinatarioComoNifSinPerderCerosIniciales() {
         var snapshot = new LinkedHashMap<>(snapshot(Map.of()));
         snapshot.put("cliente", Map.of(

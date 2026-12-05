@@ -41,10 +41,10 @@ public class Customer {
     private String fiscalName;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "tipo_documento", nullable = false, length = 16)
+    @Column(name = "tipo_documento", length = 16)
     private DocumentType documentType;
 
-    @Column(name = "numero_documento", nullable = false, length = 64)
+    @Column(name = "numero_documento", length = 64)
     private String documentNumber;
 
     @Column(name = "saas_customer_id")
@@ -180,8 +180,9 @@ public class Customer {
             BigDecimal discount) {
         CustomerRate newRate = Objects.requireNonNull(rate, "tarifa");
         this.fiscalName = PartyValues.required(fiscalName, "nombreFiscal");
-        this.documentType = Objects.requireNonNull(documentType, "tipoDocumento");
         this.documentNumber = PartyValues.document(documentNumber);
+        this.documentType = this.documentNumber == null || documentType == null ? null
+                : CustomerDocumentIdentity.canonicalType(documentType);
         this.fiscalAddress = fiscalAddress;
         this.telefono = PartyValues.optional(phone);
         this.email = PartyValues.optional(email);

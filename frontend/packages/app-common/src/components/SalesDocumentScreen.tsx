@@ -47,6 +47,8 @@ import type { LocaleCode, TerminalContext, UserSession } from "../types";
 import { validStoreInternalCode } from "../storeInternalCode";
 import type { SaleInterfaceMode } from "./saleInterfacePreferences";
 import { CustomerPendingSaleDialog } from "./CustomerPendingSaleDialog";
+import { SaleCustomerEditDialog } from "./SaleCustomerEditDialog";
+import { invoicePartyTaxIdErrorKey } from "./invoicePartyTaxIdError";
 import { SalesDocumentCustomerDialog } from "./SalesDocumentCustomerDialog";
 import {
   addSaleLine,
@@ -218,6 +220,8 @@ export function SalesDocumentScreen({
   const [productInformationProduct, setProductInformationProduct] =
     useState<SaleProduct | null>(null);
   const [customerOpen, setCustomerOpen] = useState(false);
+  const [editingFiscalCustomer, setEditingFiscalCustomer] = useState(false);
+  const [draftFiscalIdentityError, setDraftFiscalIdentityError] = useState(false);
   const [pendingOpenPriceProduct, setPendingOpenPriceProduct] = useState<SaleProduct | null>(null);
   const [pendingOpenPriceQuantity, setPendingOpenPriceQuantity] = useState(1);
   const [lineEditAction, setLineEditAction] = useState<LineEditAction | null>(null);
@@ -1260,6 +1264,7 @@ export function SalesDocumentScreen({
     if (!ready || documentLocked) return;
     setSaving(true);
     setStatus("");
+    setDraftFiscalIdentityError(false);
     setDraftAuthorizationError("");
     try {
       const requestDraft = draft("DRAFT");
@@ -1280,7 +1285,9 @@ export function SalesDocumentScreen({
       );
       resetDocument(t("salesDocument.savedDraft"));
     } catch (error) {
-      const message = error instanceof Error ? error.message : t("salesDocument.saveError");
+      const taxIdError = invoicePartyTaxIdErrorKey(error);
+      setDraftFiscalIdentityError(Boolean(taxIdError));
+      const message = taxIdError ? t(taxIdError) : error instanceof Error ? error.message : t("salesDocument.saveError");
       if (draftAuthorizationOpen) setDraftAuthorizationError(message);
       else setStatus(message);
     } finally {
@@ -1481,6 +1488,8 @@ export function SalesDocumentScreen({
               {loadError || quoteError || shortcutError || shortcutMessage || status}
             </p>
           )}
+          {draftFiscalIdentityError && customer && <button type="button" className="erp-dialog-action-confirm"
+            onClick={() => setEditingFiscalCustomer(true)}>{t("party.invoiceTaxId.editCustomer")}</button>}
           {pendingPrintRetry && (
             <aside className="receivables-error" role="alert">
               <div>
@@ -1773,6 +1782,18 @@ export function SalesDocumentScreen({
         />
       )}
 
+      {editingFiscalCustomer && customer && <SaleCustomerEditDialog locale={locale} session={session}
+        customerId={customer.id} onCancel={() => setEditingFiscalCustomer(false)} onCreated={(updated) => {
+          const merge = (option: SaleCustomer): SaleCustomer => option.id === updated.id
+            ? { ...option, clientId: updated.clientId, fiscalName: updated.fiscalName,
+              documentNumber: updated.documentNumber } : option;
+          setCustomer(current => current ? merge(current) : current);
+          setCustomers(current => current.map(merge));
+          setEditingFiscalCustomer(false);
+          setDraftFiscalIdentityError(false);
+          setStatus("");
+        }} />}
+
       {checkoutDraft && effectiveMode && (
         <CustomerPendingSaleDialog
           customerName={recovery?.customer.name
@@ -1817,6 +1838,7 @@ export function SalesDocumentScreen({
           onCancel={() => {
             if (!recovery) setCheckoutMode(null);
           }}
+          onEditFiscalCustomer={customer ? () => setEditingFiscalCustomer(true) : undefined}
           onSuccess={(result, retryPrint, technicalMessage) => {
             setPendingPrintRetry(() => retryPrint ?? null);
             setPrintFailureMessage(technicalMessage ?? "");

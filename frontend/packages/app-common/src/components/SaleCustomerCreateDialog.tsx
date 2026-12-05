@@ -14,6 +14,7 @@ import { CustomerAddressBookHeading } from "./CustomerAddressBookHeading";
 import { customerContactRequests, firstInvalidCustomerContact, formWithDefaultContact, uppercaseContactLocation } from "./customerContactAddresses";
 import { customerAddressError, useCustomerAddressBookEditor } from "./useCustomerAddressBookEditor";
 import { CustomerDocumentValidation, ExistingCustomerNotice, type ExistingCentralCustomer } from "./CustomerDocumentValidation";
+import { CentralCustomerReuse } from "./CentralCustomerReuse";
 import { activateModalFocusTrap, type ModalFocusRoot } from "./modalFocusTrap";
 import { customerIdentityFailure } from "./customerDocumentIdentity";
 import { ErpConfirmDialog } from "./ErpConfirmDialog";
@@ -71,7 +72,7 @@ function SaleCustomerNewDialog({ locale, session, onCancel, onCreated }: Props) 
 
   useEffect(() => {
     addressBook.openNew(newCustomerForm);
-    formRef.current?.querySelector<HTMLInputElement>('[data-party-field="documentNumber"]')?.focus();
+    formRef.current?.querySelector<HTMLInputElement>('[data-party-field="name"]')?.focus();
     return () => addressBook.cancel();
   }, []);
 
@@ -147,7 +148,7 @@ function SaleCustomerNewDialog({ locale, session, onCancel, onCreated }: Props) 
     {confirmation && <ErpConfirmDialog title={t("common.close")} message={t("party.confirm.discard")}
       confirmLabel={t("common.confirm")} cancelLabel={t("common.cancel")}
       onCancel={() => setConfirmation(false)} onConfirm={onCancel} />}
-    {existingCentralCustomer && <ExistingCustomerNotice customer={existingCentralCustomer} locale={locale} onAccept={onCancel} />}
+    {existingCentralCustomer && <ExistingCustomerNotice customer={existingCentralCustomer} locale={locale} onAccept={() => setExistingCentralCustomer(null)} />}
     <div className="filter-overlay erp-classic-overlay sale-customer-create-overlay" role="dialog" aria-modal="true" aria-labelledby="sale-customer-create-title" onKeyDown={handleKeyDown}>
       <section ref={dialogRef} inert={confirmation || existingCentralCustomer !== null || undefined}
         className="filter-dialog party-create-dialog party-desktop-dialog party-desktop-dialog--customers erp-classic-window party-editor--venta party-customer-editor--venta">
@@ -159,14 +160,19 @@ function SaleCustomerNewDialog({ locale, session, onCancel, onCreated }: Props) 
           <fieldset disabled={busy}>
             <PartyFormFields form={form} errors={errors} documentError={documentError}
               customerEditor documentFirst uppercaseAddress grouped locale={locale} channels={channels}
-              autoFocusDocument t={t} onChange={update}
+              autoFocusName t={t} onChange={update}
               documentAction={<CustomerDocumentValidation documentType={form.documentType} documentNumber={form.documentNumber}
                 session={session} locale={locale} disabled={busy} onBusyChange={setCentralBusy}
                 onAvailable={() => setStatus("")} onExisting={setExistingCentralCustomer} />}
-              identityAction={<label className="party-commercial-consent">
-                <input type="checkbox" checked={form.createMember} onChange={event => update("createMember", event.target.checked)} />
-                <span>{t("party.customerEditor.createMember")}</span>
-              </label>}
+              identityAction={<>
+                <label className="party-commercial-consent">
+                  <input type="checkbox" checked={form.createMember} onChange={event => update("createMember", event.target.checked)} />
+                  <span>{t("party.customerEditor.createMember")}</span>
+                </label>
+                <CentralCustomerReuse documentType={form.documentType} documentNumber={form.documentNumber}
+                  session={session} locale={locale} disabled={busy} onBusyChange={setCentralBusy}
+                  onAdopted={onCreated} />
+              </>}
               addressSuggestions={{ session, scopeKey: addressBook.selectedId, disabled: busy || confirmation || existingCentralCustomer !== null,
                 onSelect: address => {
                   addressBook.applyAddress(uppercaseContactLocation(address));

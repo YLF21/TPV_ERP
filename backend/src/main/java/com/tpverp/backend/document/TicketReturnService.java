@@ -175,6 +175,7 @@ public class TicketReturnService {
                     authorizerUsername, authorizerPassword, authentication);
             return result(refund, voucherValue, recordedPayouts);
         }
+        documents.validateReturnInvoiceCustomer(sourceDocument);
         var paymentSource = documents.returnPaymentSource(ticketId);
         if (paymentSource == null) {
             paymentSource = sourceDocument;

@@ -21,6 +21,7 @@ import { useTableLayoutPreference } from "./useTableLayoutPreference";
 import type { AppKind, LocaleCode, TerminalContext, UserSession } from "../types";
 import { SaleProductSearchDialog, type SaleProductSearchOption } from "./SaleProductSearchDialog";
 import { WarehouseSupplierDialog } from "./WarehouseSupplierDialog";
+import { invoicePartyTaxIdErrorKey } from "./invoicePartyTaxIdError";
 import { WindowCloseButton } from "./WindowCloseButton";
 import { DialogDismissButton } from "./DialogDismissButton";
 import "./WarehouseDocumentClassicTables.css";
@@ -442,6 +443,8 @@ export function WarehouseDocumentDialog({
   const [nextScanQuantity, setNextScanQuantity] = useState(1);
   const [nextScanMode, setNextScanMode] = useState<"UNIT" | "PACKAGE">("UNIT");
   const [supplierDialogOpen, setSupplierDialogOpen] = useState(false);
+  const [supplierFiscalEditRequested, setSupplierFiscalEditRequested] = useState(false);
+  const [supplierFiscalIdentityError, setSupplierFiscalIdentityError] = useState(false);
   const [localSuppliers, setLocalSuppliers] = useState<WarehouseSupplierOption[]>(suppliers);
   const [manualProductId, setManualProductId] = useState("");
   const [manualProductCode, setManualProductCode] = useState("");
@@ -1684,12 +1687,15 @@ export function WarehouseDocumentDialog({
       return;
     }
     setSubmitting(true);
+    setSupplierFiscalIdentityError(false);
     setStatus(t("warehouseDocument.saving"));
     try {
       await persistDraft();
       setStatus(t("warehouseDocument.saved"));
     } catch (error) {
-      setStatus(warehouseDocumentRequestErrorMessage(error, t("warehouseDocument.saveError"), {
+      const taxIdError = invoicePartyTaxIdErrorKey(error);
+      setSupplierFiscalIdentityError(Boolean(taxIdError));
+      setStatus(taxIdError ? t(taxIdError) : warehouseDocumentRequestErrorMessage(error, t("warehouseDocument.saveError"), {
         integrityConflict: t("warehouseDocument.error.draftIntegrityConflict"),
         stateConflict: t("warehouseDocument.error.stateConflict"),
         excelReviewRequired: t("warehouseDocument.error.excelReviewRequired")
@@ -1704,6 +1710,7 @@ export function WarehouseDocumentDialog({
       return;
     }
     setSubmitting(true);
+    setSupplierFiscalIdentityError(false);
     setStatus(t("warehouseDocument.confirming"));
     let confirmationRequested = false;
     try {
@@ -1720,7 +1727,9 @@ export function WarehouseDocumentDialog({
       setStatus(t("warehouseDocument.confirmed"));
       onConfirmed(confirmed);
     } catch (error) {
-      setStatus(warehouseDocumentRequestErrorMessage(error, t(confirmationRequested ? "warehouseDocument.confirmError" : "warehouseDocument.saveError"), {
+      const taxIdError = invoicePartyTaxIdErrorKey(error);
+      setSupplierFiscalIdentityError(Boolean(taxIdError));
+      setStatus(taxIdError ? t(taxIdError) : warehouseDocumentRequestErrorMessage(error, t(confirmationRequested ? "warehouseDocument.confirmError" : "warehouseDocument.saveError"), {
         integrityConflict: t(confirmationRequested ? "warehouseDocument.error.integrityConflict" : "warehouseDocument.error.draftIntegrityConflict"),
         stateConflict: t("warehouseDocument.error.stateConflict"),
         excelReviewRequired: t("warehouseDocument.error.excelReviewRequired")
@@ -2038,6 +2047,11 @@ export function WarehouseDocumentDialog({
             </label>
 
             {status && <p className="warehouse-document-status" aria-live="polite">{status}</p>}
+            {mode === "input" && supplierFiscalIdentityError && partnerId && <button type="button"
+              className="erp-dialog-action-confirm" onClick={() => {
+                setSupplierFiscalEditRequested(true);
+                setSupplierDialogOpen(true);
+              }}>{t("party.invoiceTaxId.editSupplier")}</button>}
           </aside>
 
           <main className="warehouse-document-lines-panel">
@@ -2298,6 +2312,7 @@ export function WarehouseDocumentDialog({
         <WarehouseSupplierDialog
           tableTheme={app !== "pda" ? "erp-blue-classic" : undefined}
           open={supplierDialogOpen}
+          editSelectedOnOpen={supplierFiscalEditRequested}
           locale={locale}
           session={session}
           selectedId={partnerId}
@@ -2313,10 +2328,13 @@ export function WarehouseDocumentDialog({
             active: supplier.active !== false
           }))}
           onClose={() => {
+            setSupplierFiscalEditRequested(false);
             setSupplierDialogOpen(false);
             window.requestAnimationFrame(() => productSearchRef.current?.focus());
           }}
           onSelected={(supplier) => {
+            setSupplierFiscalEditRequested(false);
+            setSupplierFiscalIdentityError(false);
             setPartnerId(supplier.id);
             setPartnerText(partnerName({ id: supplier.id, legalName: supplier.legalName, documentNumber: supplier.documentNumber }));
             setSupplierDialogOpen(false);

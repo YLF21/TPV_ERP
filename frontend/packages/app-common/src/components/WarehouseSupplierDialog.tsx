@@ -29,6 +29,7 @@ type Props = {
   session?: UserSession;
   suppliers: SupplierView[];
   selectedId?: string;
+  editSelectedOnOpen?: boolean;
   tableTheme?: "erp-blue-classic";
   onClose: () => void;
   onSelected: (supplier: SupplierView) => void;
@@ -47,6 +48,7 @@ export function WarehouseSupplierDialog({
   session,
   suppliers,
   selectedId = "",
+  editSelectedOnOpen = false,
   tableTheme,
   onClose,
   onSelected,
@@ -123,6 +125,10 @@ export function WarehouseSupplierDialog({
   }, [open, selectedId]);
 
   useEffect(() => {
+    if (open && editSelectedOnOpen && selectedId) void openEdit(selectedId);
+  }, [open, editSelectedOnOpen, selectedId]);
+
+  useEffect(() => {
     if (!open || !dialogRef.current) return;
     return activateModalFocusTrap(dialogRef.current as unknown as ModalFocusRoot, document);
   }, [open, editingId]);
@@ -147,13 +153,13 @@ export function WarehouseSupplierDialog({
     setStatus("");
   }
 
-  async function openEdit() {
-    if (!canWrite || !activeId || !session?.accessToken) return;
-    setEditingId(activeId);
+  async function openEdit(id = activeId) {
+    if (!canWrite || !id || !session?.accessToken) return;
+    setEditingId(id);
     setLoading(true);
     setStatus("");
     try {
-      const supplier = await apiRequest<SupplierView>("/suppliers/" + activeId, { token: session.accessToken });
+      const supplier = await apiRequest<SupplierView>("/suppliers/" + id, { token: session.accessToken });
       setForm(partyFormFromView(supplier, true));
     } catch (error) {
       setStatus(error instanceof Error ? error.message : t("party.loadError"));

@@ -43,7 +43,7 @@ public class CustomerAdoptionService {
     public Profile lookup(Lookup request, String token) {
         if (request == null || request.documentType() == null) throw CustomerIdentityException.invalid();
         SaasInstallation installation = authenticate(request.companyId(), request.storeId(), token);
-        var identity = CustomerDocumentIdentity.validate(request.documentType(), request.documentNumber());
+        var identity = CustomerDocumentIdentity.registration(request.documentType(), request.documentNumber());
         List<UUID> ids = jdbc.queryForList("""
                 select id from saas_erp_customer where company_id = ?
                   and saas_customer_document_key(tax_id) = ?
@@ -58,7 +58,7 @@ public class CustomerAdoptionService {
                 || request.customerId() == null || request.expectedRevision() == null
                 || request.expectedRevision() < 0 || request.documentType() == null) throw CustomerIdentityException.invalid();
         SaasInstallation installation = authenticateForWrite(request.companyId(), request.storeId(), token);
-        var identity = CustomerDocumentIdentity.validate(request.documentType(), request.documentNumber());
+        var identity = CustomerDocumentIdentity.registration(request.documentType(), request.documentNumber());
         lock(request.operationId(), installation.getCompany().getId());
         Operation prior = operation(request.operationId());
         if (prior != null) {
@@ -156,7 +156,7 @@ public class CustomerAdoptionService {
                 where c.company_id = ? and c.id = ?
                 """, (row, index) -> {
             if (row.getString("document_type") == null) throw CustomerIdentityException.conflict();
-            var identity = CustomerDocumentIdentity.validate(row.getString("document_type"), row.getString("tax_id"));
+            var identity = CustomerDocumentIdentity.registration(row.getString("document_type"), row.getString("tax_id"));
             String address = row.getString("address_json");
             return new Profile(row.getObject("id", UUID.class), row.getLong("identity_revision"), row.getString("code"),
                     row.getString("name"), identity.documentType(), identity.documentNumber(),

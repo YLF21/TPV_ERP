@@ -49,17 +49,18 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("Nuevo cliente desde Ventas", () => {
-  it("starts with the document first and focused, credit and membership off, and no legacy reuse help", () => {
+  it("keeps the document first but focuses the required name and offers explicit central reuse", () => {
     const { dialog } = openDialog();
     const document = within(dialog).getByLabelText("Número de documento");
     const name = within(dialog).getByLabelText("Nombre o razón social");
-    expect(document).toHaveFocus();
+    expect(name).toHaveFocus();
+    expect(document).not.toBeRequired();
     expect(document.compareDocumentPosition(name) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(document.closest(".party-form-section--identity")).toBeInTheDocument();
     expect(within(dialog).getByRole("checkbox", { name: "Permitir ventas a crédito" })).not.toBeChecked();
     expect(within(dialog).getByRole("checkbox", { name: "Crear miembro" })).not.toBeChecked();
-    expect(within(dialog).queryByText(/¿Ya existe en otra tienda/)).not.toBeInTheDocument();
-    expect(within(dialog).getByRole("button", { name: "Validar" })).toBeDisabled();
+    expect(within(dialog).getByText(/¿Ya existe en otra tienda/)).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Consultar en central" })).toBeDisabled();
   });
 
   it("posts both contacts and uses only the default for the legacy contact fields", async () => {
@@ -123,18 +124,19 @@ describe("Nuevo cliente desde Ventas", () => {
     ]);
   });
 
-  it("shows the existing customer and Aceptar closes the whole editor without adopting or posting", async () => {
+  it("shows a central match without closing the draft or adopting", async () => {
     request.mockImplementation(async (path, options) => {
       if (path === "/commercial-contact-channels") return [] as never;
       if (path === "/customers/central-lookup") return { centralCode: "C-009999", documentNumber: "87654321X" } as never;
       throw new Error(`Unexpected request: ${path} ${options?.method ?? "GET"}`);
     });
     const { dialog, onCancel, onCreated } = openDialog(); fillIdentity(dialog);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Validar" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Consultar en central" }));
     const notice = await screen.findByRole("alertdialog", { name: "Cliente existente" });
     expect(notice).toHaveTextContent("C-009999");
     fireEvent.click(within(notice).getByRole("button", { name: "Aceptar" }));
-    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(dialog).toBeInTheDocument();
     expect(onCreated).not.toHaveBeenCalled();
     expect(postCalls()).toHaveLength(0);
     expect(request.mock.calls.some(([path]) => path === "/customers/adopt-central")).toBe(false);
@@ -142,7 +144,7 @@ describe("Nuevo cliente desde Ventas", () => {
 
   it("permits saving after an optional lookup returns the known not-found code", async () => {
     const { dialog, onCreated } = openDialog(); fillIdentity(dialog);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Validar" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Consultar en central" }));
     expect(await screen.findByRole("status")).toHaveTextContent(createTranslator("es")("party.customerEditor.available"));
     save(dialog);
     await waitFor(() => expect(postCalls()).toHaveLength(1));

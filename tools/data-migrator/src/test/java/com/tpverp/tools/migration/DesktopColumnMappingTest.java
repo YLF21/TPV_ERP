@@ -172,7 +172,7 @@ class DesktopColumnMappingTest {
 
     @Test void fiscalMappingsMustAgreeWithCompletedResolutionAndConflictIsVisibleInRows() throws Exception {
         try (var session = new DesktopMigrationSession()) {
-            session.open(DesktopImportPostgreSqlTest.createSource(temporary.resolve("fiscal-conflict.BHB")));
+            Path source = DesktopImportPostgreSqlTest.createSource(temporary.resolve("fiscal-conflict.BHB")); session.open(source);
             JsonNode mapped = json.readTree("""
                     {"version":1,"sourceSha256":"%s","rules":[
                       {"id":"ct","type":"FIELD_MAPPING","table":"cliente","constantValue":"OTRO","targetField":"targetDocumentType"},
@@ -183,7 +183,7 @@ class DesktopColumnMappingTest {
                       {"id":"offer","type":"FIELD_MAPPING","table":"articulo","constantValue":"NORMAL","targetField":"targetPriceUseMode"},
                       {"id":"points","type":"POINTS_TO_LOYALTY","table":"punto","pointsField":"Saldo","customerField":"ClienteID","pointsPerUnit":"20","eurosPerUnit":"1","destination":"LOYALTY"}]}
                     """.formatted(session.sourceSha256()));
-            JsonNode resolution = json.valueToTree(session.resolutions());
+            JsonNode resolution = json.valueToTree(MigrationResolutionTemplateGenerator.legacyInventory().generate(source, session.sourceSha256()));
             for (JsonNode party : resolution.path("parties")) {
                 ((tools.jackson.databind.node.ObjectNode) party).put("resolvedDocumentType", " otro ");
                 ((tools.jackson.databind.node.ObjectNode) party).put("resolvedDocumentNumber", " " + party.path("sourceId").asText() + " ");

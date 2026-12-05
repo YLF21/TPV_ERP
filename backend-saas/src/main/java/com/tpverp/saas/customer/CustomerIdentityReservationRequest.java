@@ -1,6 +1,5 @@
 package com.tpverp.saas.customer;
 
-import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.util.UUID;
@@ -13,7 +12,7 @@ public record CustomerIdentityReservationRequest(
         @NotNull UUID localCustomerId,
         UUID expectedCustomerId,
         Long expectedRevision,
-        @NotBlank @Size(max = 20) String documentType,
-        @NotBlank @Size(max = 64) String documentNumber,
+        @Size(max = 20) String documentType,
+        @Size(max = 64) String documentNumber,
         @NotNull Map<String, Object> profile) {
 }

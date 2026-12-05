@@ -58,7 +58,7 @@ jobs:
           TPV_ERP_TEST_DB_PASSWORD: admin
         run: >-
           mvn --batch-mode --no-transfer-progress
-          -Dtest=OpeningDebtPostgreSqlTest,MigrationV308PostgreSqlTest,HistoricalImportSearchPathPostgreSqlTest,DocumentSyncPublisherPostgreSqlTest,GestionSalesOverviewRepositoryPostgreSqlTest
+          -Dtest=OpeningDebtPostgreSqlTest,MigrationV308PostgreSqlTest,HistoricalImportSearchPathPostgreSqlTest,DocumentSyncPublisherPostgreSqlTest,GestionSalesOverviewRepositoryPostgreSqlTest,CustomerIdentityFlowPostgreSqlTest,CustomerAdoptionFlowPostgreSqlTest
           test
       - name: Verify independent data migration engine
         if: matrix.module == 'backend'

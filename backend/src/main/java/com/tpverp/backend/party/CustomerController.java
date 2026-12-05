@@ -137,8 +137,8 @@ public class CustomerController {
 
     public record CustomerRequest(
             @NotBlank @Size(max = 255) String fiscalName,
-            @NotNull DocumentType documentType,
-            @NotBlank String documentNumber,
+            DocumentType documentType,
+            @jakarta.validation.constraints.Size(max = 64) String documentNumber,
             FiscalAddress address,
             @Size(max = 64) String phone,
             @Size(max = 320) String email,

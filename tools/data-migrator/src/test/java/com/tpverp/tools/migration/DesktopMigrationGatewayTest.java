@@ -56,7 +56,7 @@ class DesktopMigrationGatewayTest {
         when(sessions.open()).thenReturn(safety); when(safety.connection()).thenReturn(connection);
         when(safety.exportSnapshot()).thenReturn("snapshot");
         when(connection.prepareStatement(anyString())).thenReturn(mock(PreparedStatement.class));
-        when(inspector.inspect(connection,company,store,309)).thenReturn(new TargetInspection(309,0,0,1,true,true,true,0,0,
+        when(inspector.inspect(connection,company,store,310)).thenReturn(new TargetInspection(310,0,0,1,true,true,true,0,0,
                 Map.of("MIGRACIONES",0L),16,180003));
         when(inspector.identity(connection,company,store)).thenReturn(Map.of("companyId",company.toString(),"storeId",store.toString(),
                 "companyName","Synthetic company","storeName","Synthetic store","database","synthetic_db","schema","public"));

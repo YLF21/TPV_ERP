@@ -40,14 +40,8 @@ public final class CreateMigrationResolutionUseCase {
             throw new IllegalArgumentException("RESOLUTION_VOUCHER_DOCUMENT_NUMBERS_BLOCKED");
         }
         var template = generator.generate(source, analysis.sha256());
-        long expectedParties = policyReport.count(
-                MigrationPolicyFindingCode.CUSTOMER_FISCAL_IDENTIFIER_MISSING)
-                + policyReport.count(MigrationPolicyFindingCode
-                        .CUSTOMER_FISCAL_IDENTIFIER_DUPLICATE)
-                + policyReport.count(MigrationPolicyFindingCode
-                        .SUPPLIER_FISCAL_IDENTIFIER_MISSING)
-                + policyReport.count(MigrationPolicyFindingCode
-                        .SUPPLIER_FISCAL_IDENTIFIER_DUPLICATE);
+        long expectedParties = policyReport.count(MigrationPolicyFindingCode.CUSTOMER_FISCAL_IDENTIFIER_DUPLICATE)
+                + policyReport.count(MigrationPolicyFindingCode.SUPPLIER_FISCAL_IDENTIFIER_DUPLICATE);
         if (template.parties().size() != expectedParties
                 || !template.vouchers().isEmpty() || expectedParties != policyReport.blockingRows()) {
             throw new IllegalStateException("RESOLUTION_INVENTORY_MISMATCH");

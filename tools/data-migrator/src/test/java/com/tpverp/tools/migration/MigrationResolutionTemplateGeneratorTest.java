@@ -39,7 +39,7 @@ class MigrationResolutionTemplateGeneratorTest {
 
         assertEquals(MigrationResolutionTemplate.FORMAT, template.format());
         assertEquals("A".repeat(64), template.sourceSha256());
-        assertEquals(3, template.parties().size());
+        assertEquals(2, template.parties().size());
         assertEquals(1, template.productIdentifiers().size());
         assertEquals(2, template.productIdentifiers().getFirst().candidates().size());
         assertEquals(0, template.vouchers().size());

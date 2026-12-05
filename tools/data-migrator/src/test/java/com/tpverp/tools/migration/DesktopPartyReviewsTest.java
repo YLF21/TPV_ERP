@@ -15,26 +15,16 @@ class DesktopPartyReviewsTest {
     @TempDir Path temporary;
     private final JsonMapper json = JsonMapper.builder().build();
 
-    @Test void checksSpanishControlsAndExplicitForeignDocumentsWithoutImposingSpanishFormat() {
-        for (String type : List.of("NIF", "CIF")) {
-            assertTrue(DesktopPartyReviews.validFiscal("cliente", type, "B-00000000"));
-            assertFalse(DesktopPartyReviews.validFiscal("cliente", type, "B00000001"));
+    @Test void acceptsPendingFiscalValuesWithoutCheckingFormatOrControlDigits() {
+        for (String value : List.of("B00000001", "12345678A", "X0000000A", "INVALID", "###", ". / -")) {
+            assertTrue(DesktopPartyReviews.validFiscal("cliente", "NIF", value));
+            assertTrue(DesktopPartyDocument.storable("cliente", null, value));
         }
-        assertTrue(DesktopPartyReviews.validFiscal("cliente", "DNI", "12345678Z"));
-        assertFalse(DesktopPartyReviews.validFiscal("cliente", "DNI", "12345678A"));
-        assertFalse(DesktopPartyReviews.validFiscal("cliente", "DNI", "B00000000"));
-        assertFalse(DesktopPartyReviews.validFiscal("cliente", "CIF", "12345678Z"));
-        assertFalse(DesktopPartyReviews.validFiscal("proveedor", "CIF", "X0000000T"));
-        assertTrue(DesktopPartyReviews.validFiscal("cliente", "NIF", "12345678Z"));
-        assertTrue(DesktopPartyReviews.validFiscal("cliente", "NIE", "X0000000T"));
-        assertFalse(DesktopPartyReviews.validFiscal("cliente", "NIE", "X0000000A"));
-        assertTrue(DesktopPartyReviews.validFiscal("proveedor", "OTRO", "FR1234/56"));
-        assertTrue(DesktopPartyReviews.validFiscal("cliente", "PASAPORTE", "FOREIGN-99"));
+        assertTrue(DesktopPartyDocument.storable("cliente", "NIF", null));
+        assertTrue(DesktopPartyDocument.storable("proveedor", null, null));
         assertFalse(DesktopPartyReviews.validFiscal("proveedor", "DNI", "12345678Z"));
-        assertFalse(DesktopPartyReviews.validFiscal("cliente", "PASAPORTE", "\t"));
-        assertFalse(DesktopPartyReviews.validFiscal("cliente", "OTRO", ". / -"));
-        assertFalse(DesktopPartyReviews.validFiscal("cliente", "PASAPORTE", "###"));
-        assertFalse(DesktopPartyReviews.validFiscal("cliente", "PASAPORTE", "ABC\u0001DEF"));
+        assertFalse(DesktopPartyReviews.validFiscal("cliente", "OTRO", "ABC\u0001DEF"));
+        assertFalse(DesktopPartyReviews.validFiscal("cliente", "NIF", "A".repeat(65)));
     }
 
     @Test void groupsOriginalSeparatorsByRoleAndListsDuplicatesBeforeIndividualProblems() throws Exception {
@@ -73,7 +63,6 @@ class DesktopPartyReviewsTest {
         for (List<String> documents : List.of(
                 List.of("B00000000", "B-00000000"),
                 List.of("B-00000000", "B-00000000"),
-                List.of("B00000001", "B00000001"),
                 List.of("00000000", "00000000"),
                 List.of("12345678Z", "12345678Z"))) {
             try (var session = open(Map.of("cliente", List.of(party("C1", documents.get(0)), party("C2", documents.get(1)))))) {
@@ -116,10 +105,10 @@ class DesktopPartyReviewsTest {
         try (var session = open(Map.of("cliente", List.of(party("C1", "B00000000"), party("C2", "B-00000000"), party("C3", "INVALID"))))) {
             var first = decision(List.of("cliente:1"), "cliente:1", "DNI", "12345678Z");
             DesktopPartyReviews partial = DesktopPartyReviews.inspect(session, plan(session, List.of(first)));
-            assertEquals(2, partial.unresolvedCount());
+            assertEquals(0, partial.unresolvedCount());
             var second = decision(List.of("cliente:2"), "cliente:2", "CIF", "B00000000");
             DesktopPartyReviews resolvedGroup = DesktopPartyReviews.inspect(session, plan(session, List.of(first, second)));
-            assertEquals(1, resolvedGroup.unresolvedCount());
+            assertEquals(0, resolvedGroup.unresolvedCount());
             assertTrue(resolvedGroup.reviewed("cliente", "C1"));
             assertFalse(resolvedGroup.reviewed("proveedor", "C1"));
             assertEquals("F-01", json.valueToTree(resolvedGroup.queue()).at("/cases/0/id").asText());
@@ -165,7 +154,7 @@ class DesktopPartyReviewsTest {
         }
     }
 
-    @Test void validProfileMappingsDoNotReopenIndividualCasesAndInvalidControlDoes() throws Exception {
+    @Test void profileMappingsNeverRequireFiscalFormatOrControlVerification() throws Exception {
         try (var session = open(Map.of("cliente", List.of(party("C1", "B00000000"), party("C2", "12345678Z"))))) {
             ObjectNode plan = (ObjectNode) plan(session, List.of());
             plan.set("rules", json.valueToTree(List.of(Map.of("id", "fiscal", "type", "FIELD_MAPPING", "table", "cliente",
@@ -173,7 +162,7 @@ class DesktopPartyReviewsTest {
             assertEquals(0, json.valueToTree(DesktopPartyReviews.inspect(session, plan).queue()).path("total").asInt());
             plan.set("rules", json.valueToTree(List.of(Map.of("id", "fiscal", "type", "FIELD_MAPPING", "table", "cliente",
                     "constantValue", "DNI", "targetField", "targetDocumentType"))));
-            assertEquals(1, DesktopPartyReviews.inspect(session, plan).unresolvedCount());
+            assertEquals(0, DesktopPartyReviews.inspect(session, plan).unresolvedCount());
         }
     }
 
@@ -197,7 +186,7 @@ class DesktopPartyReviewsTest {
         List<Map<String, String>> rows = java.util.stream.IntStream.rangeClosed(1, 205).mapToObj(i -> party("C" + i, "DOCUMENT" + i)).toList();
         try (var session = open(Map.of("cliente", rows))) {
             DesktopPartyReviews reviews = DesktopPartyReviews.inspect(session, plan(session, List.of()));
-            assertEquals(205, reviews.unresolvedCount());
+            assertEquals(0, reviews.unresolvedCount());
             JsonNode first = json.valueToTree(reviews.queue());
             assertEquals(100, first.path("cases").size()); assertTrue(first.path("hasMore").asBoolean());
             JsonNode last = json.valueToTree(reviews.queue(2, 100));
@@ -234,7 +223,7 @@ class DesktopPartyReviewsTest {
             assertEquals("F-01", cases.at("/0/id").asText());
             assertTrue(cases.at("/0/resolved").asBoolean());
             assertEquals("F-02", cases.at("/1/id").asText());
-            assertFalse(cases.at("/1/resolved").asBoolean());
+            assertTrue(cases.at("/1/resolved").asBoolean());
         }
     }
 

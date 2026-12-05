@@ -55,7 +55,7 @@ class DesktopGatewayFreshInstallationPostgreSqlTest {
             try (var connection = databases.connection(target)) {
                 initializeFreshInstallation(connection, company, store);
             }
-            migrate(databases, target, migrations, "309");
+            migrate(databases, target, migrations, "310");
             String nativeProduct, nativeIdentifier, nativePrice;
             try (var connection = databases.connection(target)) {
                 // Fixture only: raise after observing the actual post-ANALYZE planner rows in this transaction.
@@ -150,10 +150,10 @@ class DesktopGatewayFreshInstallationPostgreSqlTest {
                 update(connection,"analyze");
                 tablesAt307 = persistentTables(connection);
             }
-            migrate(databases, target, migrations, "309");
+            migrate(databases, target, migrations, "310");
             List<String> tablesBeforeImport;
             try (var connection = databases.connection(target)) {
-                assertThat(scalar(connection,"select max(version::integer) from flyway_schema_history where success")).isEqualTo("309");
+                assertThat(scalar(connection,"select max(version::integer) from flyway_schema_history where success")).isEqualTo("310");
                 tablesBeforeImport = persistentTables(connection);
                 assertThat(tablesBeforeImport).containsExactlyElementsOf(tablesAt307);
                 assertThat(scalar(connection,"select count(*) from producto")).isEqualTo("1");
@@ -181,7 +181,7 @@ class DesktopGatewayFreshInstallationPostgreSqlTest {
                         "backupDirectory",backups.toString(),"plan",plan,"resolution",resolution));
                 JsonNode checked = json.valueToTree(gateway.dispatch("CHECK_TARGET",request));
                 assertThat(checked.path("accepted").asBoolean()).as("CHECK_TARGET: %s",checked).isTrue();
-                assertThat(checked.path("preflight").path("actualSchemaVersion").asInt()).isEqualTo(309);
+                assertThat(checked.path("preflight").path("actualSchemaVersion").asInt()).isEqualTo(310);
                 assertThat(checked.path("simulation").path("loyaltyTotal").asText()).isEqualTo("1.05");
                 prepared = json.valueToTree(gateway.dispatch("PREPARE",request));
                 assertThat(prepared.path("accepted").asBoolean()).as("PREPARE: %s",prepared).isTrue();
@@ -218,7 +218,7 @@ class DesktopGatewayFreshInstallationPostgreSqlTest {
             assertThat(restored.exitCode()).as("Real pre-import backup restored").isZero();
             try (var connection = databases.connection(restore)) {
                 assertThat(persistentTables(connection)).containsExactlyElementsOf(tablesBeforeImport);
-                assertThat(scalar(connection,"select max(version::integer) from flyway_schema_history where success")).isEqualTo("309");
+                assertThat(scalar(connection,"select max(version::integer) from flyway_schema_history where success")).isEqualTo("310");
                 assertThat(scalar(connection,"select count(*) from instalacion")).isEqualTo("1");
                 assertThat(scalar(connection,"select count(*) from producto")).isEqualTo("1");
                 assertThat(scalar(connection,"select count(*) from cliente")).isEqualTo("0");

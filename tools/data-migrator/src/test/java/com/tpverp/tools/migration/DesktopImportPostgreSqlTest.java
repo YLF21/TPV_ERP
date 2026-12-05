@@ -54,7 +54,7 @@ class DesktopImportPostgreSqlTest {
                     """);
             connection.setAutoCommit(false);
             start(connection, migration, company, store, session.sourceSha256(), session.planSha256(plan));
-            assertThrows(IllegalArgumentException.class, () -> new DesktopMasterImportWriter(connection, migration, company, store).write(session, plan, null));
+            assertDoesNotThrow(() -> new DesktopMasterImportWriter(connection, migration, company, store).write(session, plan, null));
             connection.rollback();
             assertEquals(0, scalar(connection, "select count(*) from cliente"));
             assertEquals(0, scalar(connection, "select count(*) from tienda where migracion_datos is not null"));
@@ -325,7 +325,7 @@ class DesktopImportPostgreSqlTest {
         });
     }
 
-    private static Path createSource(Path source, int productCount, boolean includeOpeningDebts, boolean includeHistoricalTax,
+    static Path createSource(Path source, int productCount, boolean includeOpeningDebts, boolean includeHistoricalTax,
             java.util.function.Consumer<List<Map<String, String>>> customizeProducts,
             java.util.function.Consumer<Map<String, List<Map<String, String>>>> customizeTables) throws Exception {
         if (productCount < 1 || productCount > 10_000) throw new IllegalArgumentException("TEST_PRODUCT_COUNT_INVALID");

@@ -107,11 +107,30 @@ class FiscalSnapshotFactoryTest {
     }
 
     @Test
-    void congelaElTipoDniYSuNumeroSinAlterarLaIdentidadFiscal() {
+    void ticketKeepsTheCustomerReferenceWithoutRequiringFiscalIdentification() {
+        var company = new Company("B12345674", "Company", address());
+        var customer = new Customer(company, "Cliente", null, null, null, null, null, null,
+                CustomerRate.VENTA, BigDecimal.ZERO);
+        var ticket = new CommercialDocument(UUID.randomUUID(), UUID.randomUUID(), CommercialDocumentType.TICKET,
+                LocalDate.of(2027, 1, 2), UUID.randomUUID(), BigDecimal.ZERO);
+        setParties(ticket, customer.getId(), null);
+        ticket.addLine(line(ticket, 1, "A"));
+        ticket.confirm("001-270102-000001", UUID.randomUUID(), Instant.parse("2027-01-02T10:00:00Z"), true);
+
+        var snapshot = new FiscalSnapshotFactory().create(ticket, "B12345674", FiscalRecordOperation.ALTA,
+                FiscalDocumentType.F2, customer);
+        assertThat(snapshot).containsEntry("clienteId", customer.getId().toString());
+        assertThat(map(snapshot.get("cliente"))).containsEntry("destinatarioFiscal", false)
+                .containsEntry("tipoDocumento", null).containsEntry("numeroDocumento", null);
+    }
+
+    @Test
+    void freezesCanonicalDniForAnInvoiceEvenWhenAnImportedMasterKeepsSeparators() {
         var company = new Company("B12345674", "Company", address());
         var customer = new Customer(
                 company, "Cliente DNI", DocumentType.DNI, "00000001R",
                 null, null, null, null, CustomerRate.VENTA, BigDecimal.ZERO);
+        org.springframework.test.util.ReflectionTestUtils.setField(customer, "documentNumber", "00-000 001r");
         var document = new CommercialDocument(
                 UUID.randomUUID(), UUID.randomUUID(), CommercialDocumentType.FACTURA_VENTA,
                 LocalDate.of(2027, 1, 2), UUID.randomUUID(), BigDecimal.ZERO);

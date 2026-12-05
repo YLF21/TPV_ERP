@@ -402,6 +402,22 @@ describe("SaleTicketInvoiceDialog", () => {
     expect(alert).not.toHaveTextContent("Ref:");
   });
 
+  it("keeps the ticket and customer selected when fiscal ID is rejected and offers the same customer record", async () => {
+    render(<SaleTicketInvoiceDialog token="token" session={{ username: "venta", displayName: "Venta",
+      accessToken: "token", permissions: ["VENTA"] }} locale="es" terminalContext={terminalContext}
+      printInvoice={printInvoice} onClose={vi.fn()} />);
+    await screen.findByText("T-001");
+    fireEvent.change(screen.getByLabelText("Buscar cliente fiscal"), { target: { value: "Cliente" } });
+    fireEvent.click(await screen.findByText("Cliente Uno"));
+    request.mockRejectedValueOnce(new ApiError("raw backend text", 422, { code: "INVOICE_PARTY_TAX_ID_INVALID" }));
+    fireEvent.click(screen.getByRole("button", { name: "Crear factura" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("corrige el NIF");
+    expect(screen.getByRole("button", { name: "Abrir ficha del cliente" })).toBeEnabled();
+    expect(screen.getByText("T-001")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Crear factura" })).toBeEnabled();
+    expect(printInvoice).not.toHaveBeenCalled();
+  });
+
   it("blocks duplicate conversion while the invoice is being created", async () => {
     let finishConversion!: (value: { id: string }) => void;
     const pendingConversion = new Promise<{ id: string }>((resolve) => {

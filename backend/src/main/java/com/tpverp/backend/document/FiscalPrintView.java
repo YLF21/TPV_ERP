@@ -26,7 +26,8 @@ public record FiscalPrintView(
         String testNotice,
         String issuerName,
         String issuerTaxId,
-        Map<String, String> issuerAddress) {
+        Map<String, String> issuerAddress,
+        InvoiceRecipient recipient) {
 
     public FiscalPrintView(
             String formatVersion,
@@ -39,7 +40,7 @@ public record FiscalPrintView(
             String legend,
             String testNotice) {
         this(formatVersion, generatorVersion, mode, environment, qrUrl,
-                qrPayloadSha256, prefix, legend, testNotice, null, null, null);
+                qrPayloadSha256, prefix, legend, testNotice, null, null, null, null);
     }
 
     public FiscalPrintView {

@@ -48,10 +48,10 @@ public final class DesktopMappingCatalog {
                 text(result, "targetPhone", false, 64, "Telefono");
                 text(result, "targetEmail", false, 320, "Email");
                 text(result, "targetComments", false, 0, "Observacion");
-                add(result, "targetDocumentType", "ENUM", true, 16,
+                add(result, "targetDocumentType", "ENUM", false, 16,
                         "cliente".equals(table) ? List.of("DNI", "NIF", "CIF", "NIE", "PASAPORTE", "OTRO")
                                 : List.of("NIF", "CIF", "NIE", "PASAPORTE", "OTRO"));
-                text(result, "targetDocumentNumber", true, 64, "CIF", "NumeroIVA");
+                text(result, "targetDocumentNumber", false, 64, "CIF", "NumeroIVA");
                 if ("proveedor".equals(table)) {
                     text(result, "targetTradeName", false, 255, "NombreCN");
                     text(result, "targetContactName", false, 255, "PersonaContacto");

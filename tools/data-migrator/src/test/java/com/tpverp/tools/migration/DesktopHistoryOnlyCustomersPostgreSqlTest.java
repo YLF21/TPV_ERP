@@ -43,6 +43,7 @@ class DesktopHistoryOnlyCustomersPostgreSqlTest {
                 new DesktopDebtImportWriter(connection, migration, company, store).write(session, plan);
                 new DesktopHistoryImportWriter(connection, migration, company, store).write(session, plan);
                 assertEquals(0, scalar(connection, "select count(*) from cliente"));
+                assertEquals(0, scalar(connection, "select count(*) from customer_identity_queue"));
                 assertEquals(0, scalar(connection, "select count(*) from migracion_correspondencia where tabla_origen='cliente'"));
                 assertEquals(1, scalar(connection, """
                         select count(*) from documento where estado='HISTORICO' and cliente_id is null
@@ -97,6 +98,7 @@ class DesktopHistoryOnlyCustomersPostgreSqlTest {
             assertEquals("PLAN_HISTORY_ONLY_CUSTOMER_ECONOMIC_LINK", assertThrows(IllegalArgumentException.class,
                     () -> new DesktopHistoryImportWriter(connection, migration, company, store).write(session, plan)).getMessage());
             assertEquals(0, scalar(connection, "select count(*) from cliente"));
+                assertEquals(0, scalar(connection, "select count(*) from customer_identity_queue"));
             assertEquals(0, scalar(connection, "select count(*) from documento"));
             connection.rollback();
             assertEquals(0, scalar(connection, "select count(*) from pg_class where relname='migracion_origen' and relnamespace=pg_my_temp_schema()"));

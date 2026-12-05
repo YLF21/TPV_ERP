@@ -188,6 +188,17 @@ public final class TargetDatabaseInspector {
                 }
             }
         }
+        for (String table : java.util.List.of("cliente", "proveedor")) {
+            for (String column : java.util.List.of("tipo_documento", "numero_documento")) {
+                try (var query = connection.prepareStatement("""
+                        select exists (select 1 from pg_attribute where attrelid=to_regclass(?)
+                            and attname=? and attnum>0 and not attisdropped and not attnotnull)
+                        """)) {
+                    query.setString(1, table); query.setString(2, column);
+                    try (var row = query.executeQuery()) { if (!row.next() || !row.getBoolean(1)) missing++; }
+                }
+            }
+        }
         return missing;
     }
 

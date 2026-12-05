@@ -31,14 +31,14 @@ public final class MigrationResolutionValidator {
             String sourceSha256,
             MigrationResolutionTemplate supplied) {
         return validate(sourceSha256, supplied,
-                generator.generate(source, sourceSha256), reservedValues(source));
+                generator.generateIncludingMissing(source, sourceSha256), reservedValues(source));
     }
 
     MigrationResolutionTemplate validate(String sourceSha256, MigrationResolutionTemplate supplied,
             java.util.function.Consumer<java.util.function.Consumer<LegacyBackupRow>> rows) {
         var inventory = new ReservedInventory();
         rows.accept(row -> { if (RESERVED_TABLES.contains(row.table())) inventory.accept(row); });
-        return validate(sourceSha256, supplied, generator.generate(sourceSha256, rows), inventory.result());
+        return validate(sourceSha256, supplied, generator.generateIncludingMissing(sourceSha256, rows), inventory.result());
     }
 
     private MigrationResolutionTemplate validate(String sourceSha256,
@@ -47,7 +47,8 @@ public final class MigrationResolutionValidator {
             throw invalid("RESOLUTION_SOURCE_MISMATCH");
         }
         List<MigrationResolutionTemplate.PartyConflict> parties = validateParties(
-                expected.parties(), supplied.parties(), reserved);
+                expected.parties().stream().filter(party -> party.currentDocumentNumber() != null
+                        || supplied.parties().stream().anyMatch(value -> value.token().equals(party.token()))).toList(), supplied.parties(), reserved);
         List<MigrationResolutionTemplate.ProductIdentifierConflict> products = validateProducts(
                 expected.productIdentifiers(), supplied.productIdentifiers());
         List<MigrationResolutionTemplate.VoucherConflict> vouchers = validateDesktopVouchers(expected.vouchers(), supplied.vouchers());

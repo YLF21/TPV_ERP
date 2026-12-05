@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { Locale, MigrationBridge, MigrationPlan, PartyReviewCase, PartyReviewDecision, PartyReviewResult, PartyReviewTarget } from "./types";
 
 const copy = {
-  es: { title: "Revisión de titulares", help: "Revise cada caso por separado. Agrupe solo las fuentes que correspondan al mismo titular; las demás quedan separadas.",
+  es: { title: "Revisión de titulares", help: "Los titulares se importan como fichas operativas, también sin NIF o con datos pendientes de comprobar al facturar. Solo agrupe fuentes del mismo titular; histórico y exclusión requieren una decisión explícita.",
     count: "casos", pending: "Pendiente", resolved: "Resuelto", customer: "Cliente", supplier: "Proveedor", reasons: "Motivos",
     sources: "Fuentes del caso", source: "Fuente de origen", sourceDocument: "Número original", name: "Razón social", type: "Tipo de documento", number: "CIF / documento", group: "Titular final",
     addresses: "Direcciones que se conservarán", documents: "Documentos", primary: "Fuente principal", review: "Revisar cambios",
@@ -31,7 +31,7 @@ const copy = {
     mergeDocument: "Documento fiscal correcto", mergeSearch: "Buscar clientes", mergeSearching: "Buscando…", mergeNoTargets: "No se encontraron clientes para ese documento.",
     mergeTarget: "Cliente de destino", mergeReview: "Revisar unión", mergeConfirm: "Confirmar unión", mergePreview: "La identidad fiscal del cliente elegido no se modificará. Las fuentes seleccionadas se unirán a ese destino; las demás decisiones se conservarán.",
     actionSelectRequired: "Seleccione al menos una fuente de cliente.", targetRequired: "Seleccione explícitamente un cliente de destino.", targetInvalid: "La respuesta de búsqueda no es válida. Reintente.", actionDone: "Destino aplicado al plan. Guarde el plan para conservarlo." },
-  en: { title: "Party review", help: "Review each case separately. Group sources only when they belong to the same party; keep the others separate.",
+  en: { title: "Party review", help: "Parties are imported as operational records, including missing tax IDs or details pending verification when invoicing. Only group sources belonging to the same party; history only and exclusion require an explicit decision.",
     count: "cases", pending: "Pending", resolved: "Resolved", customer: "Customer", supplier: "Supplier", reasons: "Reasons",
     sources: "Case sources", source: "Original source", sourceDocument: "Original number", name: "Legal name", type: "Document type", number: "Tax / document number", group: "Final party",
     addresses: "Addresses to be retained", documents: "Documents", primary: "Primary source", review: "Review changes",
@@ -60,7 +60,7 @@ const copy = {
     mergeDocument: "Correct tax document", mergeSearch: "Search customers", mergeSearching: "Searching…", mergeNoTargets: "No customers found for that document.",
     mergeTarget: "Destination customer", mergeReview: "Review merge", mergeConfirm: "Confirm merge", mergePreview: "The selected customer's tax identity will not change. Selected sources will join that destination; other decisions remain.",
     actionSelectRequired: "Select at least one customer source.", targetRequired: "Explicitly select a destination customer.", targetInvalid: "The search response is invalid. Retry.", actionDone: "Destination applied to the plan. Save the plan to retain it." },
-  zh: { title: "主体审核", help: "逐个审核案例。仅将属于同一主体的来源合并；其他来源保持独立。",
+  zh: { title: "主体审核", help: "主体默认导入为业务档案，包括缺少税号或待开票时核实的资料。仅合并属于同一主体的来源；仅保留历史或排除须明确选择。",
     count: "个案例", pending: "待处理", resolved: "已解决", customer: "客户", supplier: "供应商", reasons: "原因",
     sources: "案例来源", source: "原始来源", sourceDocument: "原始号码", name: "法定名称", type: "证件类型", number: "税号／证件号码", group: "最终主体",
     addresses: "将保留的地址", documents: "单据", primary: "主要来源", review: "审核更改",
@@ -92,14 +92,14 @@ const copy = {
 } as const;
 
 const reasonText: Record<Locale, Record<string, string>> = {
-  es: { DUPLICATE_DOCUMENT: "Varias fuentes comparten el documento de origen", DOCUMENT_TYPE_REQUIRED: "Falta el tipo de documento",
-    DOCUMENT_TYPE_INVALID: "Tipo de documento no válido", DOCUMENT_NUMBER_REQUIRED: "Falta el número de documento",
+  es: { DUPLICATE_DOCUMENT: "Varias fuentes comparten el documento de origen", DOCUMENT_TYPE_REQUIRED: "Tipo pendiente de completar al facturar",
+    DOCUMENT_TYPE_INVALID: "Tipo de documento no válido", DOCUMENT_NUMBER_REQUIRED: "Sin documento; ficha operativa",
     DOCUMENT_NUMBER_INVALID: "Número de documento no válido", DUPLICATE_EFFECTIVE_DOCUMENT: "El documento final coincide con otro titular" },
-  en: { DUPLICATE_DOCUMENT: "Multiple sources share the source document", DOCUMENT_TYPE_REQUIRED: "Document type is missing",
-    DOCUMENT_TYPE_INVALID: "Invalid document type", DOCUMENT_NUMBER_REQUIRED: "Document number is missing",
+  en: { DUPLICATE_DOCUMENT: "Multiple sources share the source document", DOCUMENT_TYPE_REQUIRED: "Document type pending completion when invoicing",
+    DOCUMENT_TYPE_INVALID: "Invalid document type", DOCUMENT_NUMBER_REQUIRED: "No document; operational record",
     DOCUMENT_NUMBER_INVALID: "Invalid document number", DUPLICATE_EFFECTIVE_DOCUMENT: "Final document matches another party" },
-  zh: { DUPLICATE_DOCUMENT: "多个来源共用原始证件", DOCUMENT_TYPE_REQUIRED: "缺少证件类型",
-    DOCUMENT_TYPE_INVALID: "证件类型无效", DOCUMENT_NUMBER_REQUIRED: "缺少证件号码",
+  zh: { DUPLICATE_DOCUMENT: "多个来源共用原始证件", DOCUMENT_TYPE_REQUIRED: "证件类型待开票时补全",
+    DOCUMENT_TYPE_INVALID: "证件类型无效", DOCUMENT_NUMBER_REQUIRED: "无证件号码；业务档案",
     DOCUMENT_NUMBER_INVALID: "证件号码无效", DUPLICATE_EFFECTIVE_DOCUMENT: "最终证件与另一主体重复" },
 };
 const validationText: Record<Locale, Record<string, string>> = {
@@ -324,8 +324,6 @@ export function PartyReviewWork({ locale, plan, bridge, disabled, dirty, onApply
       if (!group.members.length) fields[`${group.primary}:members`] = t.emptyGroup;
       if (!group.members.includes(group.primary)) fields[`${group.primary}:primary`] = t.primaryError;
       if (!group.legalName.trim()) fields[`${group.primary}:legalName`] = t.required;
-      if (!group.documentType.trim()) fields[`${group.primary}:documentType`] = t.required;
-      if (!group.documentNumber.trim()) fields[`${group.primary}:documentNumber`] = t.required;
     }
     if (Object.keys(fields).length) {
       setDrafts(before => ({ ...before, [caseIdentity(item)]: { ...draft, preview: false, fields, error: "" } }));

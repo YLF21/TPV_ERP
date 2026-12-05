@@ -51,7 +51,7 @@ obligatorios: escritura directa no significa SQL libre ni omitir validaciones.
    sensibles solo se presentan en la pantalla técnica y en el plan guardado.
 6. Comprobar empresa/tienda de destino con el ERP detenido y las credenciales
    configuradas por el técnico. El destino debe estar inicializado, actualizado
-   a V309 (histórico protegido y libreta de direcciones de proveedores) y sin operaciones ni otra
+   a V310 (histórico protegido, libreta de proveedores e identidad fiscal opcional) y sin operaciones ni otra
    migración. No se migra sobre una tienda en uso.
 7. Preparar la copia PostgreSQL. Se mantiene el bloqueo exclusivo desde la
    comprobación hasta importar o cancelar; la autorización preparada caduca a
@@ -98,8 +98,10 @@ al destino y la clave de sellado local.
   La vista previa muestra el saldo y los puntos que dejan de estar disponibles.
   No se inventa caducidad cuando no existe; se conserva una fecha explícita.
   La migración no simula una sincronización oficial con el SaaS.
-- El tipo de documento fiscal y si los precios incluyen impuestos se eligen
-  expresamente. No se deducen por el aspecto del número ni se inventan números.
+- El tipo y número fiscal son opcionales en los maestros. Los valores informados
+  quedan pendientes de comprobar al facturar; el migrador no comprueba su formato
+  ni carácter de control. Si no hay número, ambos campos quedan en SQL NULL.
+  Los precios con impuestos siguen requiriendo una elección expresa.
 - Familias, impuestos, almacenes, unidades y tarifas admiten correspondencias
   en los campos compatibles. El redondeo requiere una elección explícita cuando
   la precisión no cabe en el destino. Los importes documentales no se recalculan.
@@ -314,3 +316,21 @@ obligación ni certifica cumplimiento normativo por pasar pruebas locales.
 Referencias oficiales verificadas el 22/09/2026:
 [integridad y conservación de registros, AEAT](https://sede.agenciatributaria.gob.es/Sede/iva/sistemas-informaticos-facturacion-verifactu/preguntas-frecuentes/caracteristicas-requisitos-sif-integridad-inalterabilidad.html)
 y [protección de datos por defecto, AEPD](https://www.aepd.es/derechos-y-deberes/cumple-tus-deberes/medidas-de-cumplimiento/proteccion-de-datos-por-defecto).
+
+
+**Alta operativa con datos fiscales pendientes (V310).** Clientes y proveedores se
+crean por defecto aunque falte el NIF o contenga errores. No se comprueba su formato
+ni el último carácter durante la migración. Un número informado sin tipo conserva
+el número y deja el tipo sin asignar. Ausencias y marcadores formados solo por espacios
+y guiones se guardan como SQL NULL en ambos campos; nunca como cadenas vacías o NIF
+ficticios. Las fichas sin número o con el mismo nombre no se fusionan. Los números
+informados repetidos requieren decidir explícitamente: corregir, retirar el número
+o unir las fuentes que sean del mismo titular. Las decisiones guardadas de omisión,
+solo histórico y fusión se mantienen. El original se conserva en la copia, su huella
+por correspondencia y las observaciones de la ficha/dirección importada.
+
+Cada cliente operativo creado encola su UUID una sola vez en `customer_identity_queue`,
+dentro de la misma transacción; histórico y omisiones no encolan clientes. El migrador
+no contacta con SaaS. El backend procesa la cola al activar la sincronización de la
+instalación; los clones de prueba deben mantener `tpv.sync.worker-enabled=false`.
+La conciliación, rollback y reintento conservan las relaciones, saldos y códigos C-/S-.

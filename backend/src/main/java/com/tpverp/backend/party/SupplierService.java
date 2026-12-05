@@ -120,7 +120,8 @@ public class SupplierService {
 
     private void ensureUnique(
             UUID companyId, DocumentType type, String number, UUID currentId) {
-        String normalized = PartyValues.document(number);
+        String normalized = PartyValues.supplierDocument(number);
+        if (normalized == null) return;
         suppliers.findByCompanyIdAndDocumentTypeAndDocumentNumber(companyId, type, normalized)
                 .filter(value -> !value.getId().equals(currentId))
                 .ifPresent(value -> {

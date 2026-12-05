@@ -33,6 +33,7 @@ class DesktopPartyReviewImportPostgreSqlTest {
                 new DesktopDebtImportWriter(connection,migration,company,store).write(session,plan);
                 new DesktopHistoryImportWriter(connection,migration,company,store).write(session,plan);
                 assertEquals(1,scalar(connection,"select count(*) from cliente where nombre_fiscal='Unified customer' and numero_documento='CUSTOMEREDITED'"));
+                assertEquals(1, scalar(connection, "select count(*) from customer_identity_queue"));
                 assertEquals(1,scalar(connection,"select count(*) from proveedor where razon_social='Unified supplier' and numero_documento='SUPPLIEREDITED'"));
                 assertEquals(4,scalar(connection,"select count(*) from migracion_correspondencia where entidad_destino in ('CLIENTE','PROVEEDOR')"));
                 assertEquals(2,scalar(connection,"select count(distinct identificador_destino) from migracion_correspondencia where entidad_destino in ('CLIENTE','PROVEEDOR')"));

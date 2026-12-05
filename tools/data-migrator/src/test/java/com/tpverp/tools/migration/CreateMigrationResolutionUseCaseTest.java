@@ -22,7 +22,7 @@ class CreateMigrationResolutionUseCaseTest {
     void sharedSecondaryBarcodesRemainInventoryButDoNotRequireAProductDecision() {
         var policy = mock(ConservativeMigrationPolicyAnalyzer.class);
         when(policy.analyze(SOURCE)).thenReturn(new ConservativeMigrationPolicyReport(Map.of(
-                MigrationPolicyFindingCode.CUSTOMER_FISCAL_IDENTIFIER_MISSING,
+                MigrationPolicyFindingCode.CUSTOMER_FISCAL_IDENTIFIER_DUPLICATE,
                 new ConservativeMigrationPolicyReport.Finding(MigrationPolicySeverity.BLOCKING, 1),
                 MigrationPolicyFindingCode.SHARED_BARCODE_OMITTED,
                 new ConservativeMigrationPolicyReport.Finding(MigrationPolicySeverity.WARNING, 2))));

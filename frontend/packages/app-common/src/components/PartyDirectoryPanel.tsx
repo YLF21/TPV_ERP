@@ -235,7 +235,6 @@ export function buildPartyRequest(form: PartyForm, supplier: boolean, member = f
 export function validatePartyForm(form: PartyForm, supplier: boolean): string[] {
   const errors: string[] = [];
   if (!form.name.trim()) errors.push("name");
-  if (!form.documentNumber.trim()) errors.push("documentNumber");
   if (form.country.trim().length !== 2) errors.push("country");
   if (!supplier && (Number(form.discount) < 0 || Number(form.discount) > 100)) errors.push("discount");
   if (!supplier && form.commercialConsent && !form.preferredCommercialChannelId) errors.push("preferredCommercialChannelId");
@@ -506,7 +505,7 @@ export function PartyDirectoryPanel({
   });
   useEffect(() => {
     if (!ventaEditor || !dialogOpen || customerEditor && addressBook.busy || !focusPartyEditor.current) return;
-    partyFormRef.current?.querySelector<HTMLInputElement>(`[data-party-field="${selectedId ? "name" : "documentNumber"}"]`)?.focus();
+    partyFormRef.current?.querySelector<HTMLInputElement>('[data-party-field="name"]')?.focus();
     focusPartyEditor.current = false;
   }, [ventaEditor, customerEditor, dialogOpen, addressBook.busy, selectedId]);
   const [confirmation, setConfirmation] = useState<"discard" | "active" | null>(null);
@@ -1089,7 +1088,7 @@ export function PartyDirectoryPanel({
                 },
               } : undefined}
               documentAction={customerEditor && !selectedId && canWrite ? <CustomerDocumentValidation
-                documentType={form.documentType} documentNumber={form.documentNumber} session={session} locale={locale} disabled={saving}
+                documentType={form.documentType} documentNumber={form.documentNumber} session={session} locale={locale} disabled={saving || centralBusy}
                 onBusyChange={setCentralBusy} onAvailable={() => setStatus("")} onExisting={setExistingCentralCustomer}
               /> : undefined}
               identityAction={<>
@@ -1097,11 +1096,12 @@ export function PartyDirectoryPanel({
                 <input type="checkbox" checked={form.createMember} onChange={event => update("createMember", event.target.checked)} />
                 <span>{t("party.customerEditor.createMember")}</span>
               </label>}
-              {!customerEditor && kind === "customers" && !selectedId && canWrite && <CentralCustomerReuse
+              {kind === "customers" && !selectedId && canWrite && <CentralCustomerReuse
                 documentType={form.documentType} documentNumber={form.documentNumber}
-                session={session} locale={locale} disabled={saving}
+                session={session} locale={locale} disabled={saving || centralBusy}
                 onBusyChange={setCentralBusy}
                 onAdopted={(customer) => {
+                  if (bookEditor) addressBook.cancel();
                   setDialogOpen(false); setSelectedRowId(customer.id);
                   void load(false); setStatus(t("party.saveSuccess"));
                 }}
@@ -1229,7 +1229,7 @@ export function PartyDirectoryPanel({
   </>;
 
   return <>
-    {dialogOpen && existingCentralCustomer && <ExistingCustomerNotice customer={existingCentralCustomer} locale={locale} onAccept={() => closeDialog(true)} />}
+    {dialogOpen && existingCentralCustomer && <ExistingCustomerNotice customer={existingCentralCustomer} locale={locale} onAccept={() => setExistingCentralCustomer(null)} />}
     {dialogOpen && addressReloadConfirmation && <ErpConfirmDialog
       title={t("party.customerEditor.address.replaceTitle")} message={t("party.customerEditor.address.replaceMessage")}
       confirmLabel={t("common.accept")} cancelLabel={t("common.cancel")}

@@ -52,8 +52,7 @@ class DesktopPartyOmissionsTest {
             assertThat(after.path("simulationSha256")).isNotEqualTo(before.path("simulationSha256"));
             assertThat(session.resolutions(selected).parties()).isEmpty();
             assertThat(session.validatedResolution(json.valueToTree(session.resolutions(selected)), selected).parties()).isEmpty();
-            assertThatThrownBy(() -> session.validatedResolution(json.valueToTree(session.resolutions()), selected))
-                    .hasMessage("RESOLUTION_PARTY_SET_MISMATCH");
+            assertThat(session.validatedResolution(json.valueToTree(session.resolutions()), selected).parties()).isEmpty();
             var seen = new ArrayList<String>(); session.forEachTable("cliente", selected, row -> seen.add(row.sourceRowId()));
             assertThat(seen).containsExactly("cliente:1");
             var preview = json.valueToTree(session.dispatch("ROWS", json.valueToTree(Map.of("table", "cliente", "plan", selected))));

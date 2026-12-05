@@ -158,17 +158,19 @@ public class TenantService {
 
     @Transactional
     public ErpCustomerResponse createErpCustomer(CreateErpCustomerRequest request) {
-        CustomerDocumentIdentity identity = CustomerDocumentIdentity.validate(request.documentType(), request.taxId());
+        CustomerDocumentIdentity identity = CustomerDocumentIdentity.master(request.documentType(), request.taxId());
         planLimits.requireCapacity(TenantContextHolder.current().companyId(), PlanResource.MASTER_RECORDS);
         UUID companyId = TenantContextHolder.current().companyId();
         UUID id = UUID.randomUUID();
+        String code = blankToNull(request.code());
+        if (code == null) code = jdbc.queryForObject("select next_saas_customer_code(?)", String.class, companyId);
         jdbc.update("""
                 insert into saas_erp_customer(id, company_id, code, name, tax_id, email, phone, active, created_at, document_type)
                 values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 id,
                 companyId,
-                request.code().trim(),
+                code,
                 request.name().trim(),
                 identity.documentNumber(),
                 blankToNull(request.email()),

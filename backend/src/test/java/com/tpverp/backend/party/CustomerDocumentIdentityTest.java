@@ -107,8 +107,11 @@ class CustomerDocumentIdentityTest {
     }
 
     @Test
-    void recordConstructorCannotBypassValidation() {
-        assertThatThrownBy(() -> new CustomerDocumentIdentity(DocumentType.DNI, "12345678A"))
+    void associationAndFiscalValidationHaveSeparateContracts() {
+        assertThat(CustomerDocumentIdentity.registration(DocumentType.DNI, "12345678A").canonicalNumber())
+                .isEqualTo("12345678A");
+        assertThatThrownBy(() -> CustomerDocumentIdentity.validate(DocumentType.DNI, "12345678A"))
                 .isInstanceOf(IllegalArgumentException.class);
+        assertThat(new CustomerDocumentIdentity(DocumentType.DNI, null).canonicalType()).isNull();
     }
 }

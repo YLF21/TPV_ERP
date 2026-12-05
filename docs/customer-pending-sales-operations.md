@@ -44,6 +44,14 @@ El backend recalcula catálogo, precio de miembro, descuento por nivel,
 promociones, impuestos y total. Ante un cambio exige revisar la cotizacion.
 La pantalla se limpia solo despues de una confirmacion correcta.
 
+El código automático identifica al cliente aunque su ficha de cliente o miembro
+tenga el NIF pendiente. Puede vender con ticket o albarán y cobrar deudas de
+apertura usando esa misma ficha. Al elegir **Factura**, esPOS comprueba el NIF
+y su carácter de control antes de numerar el documento o tramitar el pago.
+Si la comprobación falla, corrija el dato en la ficha y reintente la factura
+con el mismo cliente. Este control también se aplica al convertir un ticket en
+factura y al registrar una factura de proveedor.
+
 ## Crear una venta mixta
 
 El dialogo combina pagos reales y deja pendiente la diferencia. Revise siempre

@@ -25,7 +25,7 @@ class DesktopPartyReviewSessionTest {
             JsonNode plan = plan(session, List.of(review(List.of("cliente:1", "cliente:2"), "cliente:2", "B00000000")));
             expected = page(session, plan, List.of("cliente:1", "cliente:2"));
             assertTrue(expected.at("/cases/0/resolved").asBoolean());
-            assertFalse(expected.at("/cases/1/resolved").asBoolean());
+            assertTrue(expected.at("/cases/1/resolved").asBoolean());
             assertEquals("F-02", expected.at("/cases/1/id").asText());
             Files.writeString(profile, json.writeValueAsString(Map.of("format", "synthetic", "plan", plan)));
         }
@@ -63,14 +63,14 @@ class DesktopPartyReviewSessionTest {
         }
     }
 
-    @Test void manuallyMappedInvalidSpanishControlRemainsBlockingInSimulation() throws Exception {
+    @Test void manuallyMappedInvalidSpanishControlDoesNotBlockPartyImport() throws Exception {
         try (var session = new DesktopMigrationSession()) {
             session.open(source(List.of(party("1", "B00000001", "0"))));
             JsonNode plan = json.valueToTree(Map.of("version", 1, "sourceSha256", session.sourceSha256(), "rules", List.of(
                     Map.of("id", "fiscal", "type", "FIELD_MAPPING", "table", "cliente", "constantValue", "CIF", "targetField", "targetDocumentType"))));
             JsonNode result = json.valueToTree(session.simulate(plan, null));
             assertFalse(result.path("accepted").asBoolean());
-            assertTrue(java.util.stream.StreamSupport.stream(result.path("issues").spliterator(), false)
+            assertFalse(java.util.stream.StreamSupport.stream(result.path("issues").spliterator(), false)
                     .anyMatch(issue -> "FISCAL_DOCUMENT_INVALID".equals(issue.path("code").asText())));
         }
     }

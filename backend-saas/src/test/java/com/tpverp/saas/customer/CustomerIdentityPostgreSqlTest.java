@@ -73,9 +73,81 @@ class CustomerIdentityPostgreSqlTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired ObjectMapper mapper;
     @Autowired AdminService admin;
+    @Autowired com.tpverp.saas.tenant.TenantService tenantService;
     @Autowired MasterCsvService csv;
     @Autowired MockMvc mvc;
     @Autowired PlatformTransactionManager transactionManager;
+
+    @Test
+    void optionalMastersAndIncorrectNumbersCanBeRegisteredWithoutMergingOrCheckingFiscalValidity() {
+        Site site = site();
+        var first = withProfile(request(site, null, null), profile("OPTIONAL-1", "First"));
+        var second = withProfile(request(site, "DNI", " -- "), profile("OPTIONAL-2", "Second"));
+        var a = service.reserve(first, site.token());
+        var b = service.reserve(second, site.token());
+        finalize(site, first, "OPTIONAL-1", "First");
+        finalize(site, second, "OPTIONAL-2", "Second");
+        assertThat(a.customerId()).isNotEqualTo(b.customerId());
+        assertThat(a.documentNumber()).isNull();
+        assertThat(b.documentType()).isNull();
+        assertThat(count("saas_customer_document_claim", site.company().getId())).isZero();
+        var corrected = rename(first, a, "DNI", "12345678A");
+        service.reserve(corrected, site.token());
+        finalize(site, corrected, "OPTIONAL-1", "Cliente actualizado");
+        assertThat(jdbc.queryForObject("select tax_id from saas_erp_customer where id=?", String.class, a.customerId()))
+                .isEqualTo("12345678A");
+        assertCode(() -> service.reserve(rename(second, b, "NIF", "12345678A"), site.token()), "CUSTOMER_DOCUMENT_DUPLICATE");
+        assertThat(count("saas_erp_customer", site.company().getId())).isEqualTo(2);
+    }
+
+    @Test
+    void centralAdminAndCsvAcceptOptionalOrIncorrectMasterTaxData() {
+        Site site = site();
+        var missing = admin.createErpCustomer(site.company().getId(), new CreateErpCustomerRequest("NO-NIF", "Missing", null, null, null));
+        assertThat(missing.taxId()).isNull();
+        csv.importCsv(site.company().getId(), "customers",
+                "code,name,tax_id,email,phone,document_type\nINVALID,Invalid,12345678A,,,DNI\nUNKNOWN,Pending,B1234567,,,\n");
+        assertThat(jdbc.queryForObject("select tax_id from saas_erp_customer where company_id=? and code='INVALID'",
+                String.class, site.company().getId())).isEqualTo("12345678A");
+        assertThat(jdbc.queryForObject("select document_type from saas_erp_customer where company_id=? and code='UNKNOWN'",
+                String.class, site.company().getId())).isNull();
+    }
+
+    @Test
+    void automaticCodesSkipExistingMastersAndPendingReservationsAndRemainCompanyScoped() throws Exception {
+        Site site = site();
+        admin.createErpCustomer(site.company().getId(), new CreateErpCustomerRequest("C-CENTRAL-000001", "Existing", null, null, null));
+        service.reserve(withProfile(request(site, null, null), profile("C-CENTRAL-000002", "Pending")), site.token());
+        var first = admin.createErpCustomer(site.company().getId(), new CreateErpCustomerRequest(null, "Automatic", null, null, null));
+        assertThat(first.code()).isEqualTo("C-CENTRAL-000003");
+        assertThat(first.taxId()).isNull();
+        var tenant = createAsTenant(site.company().getId());
+        assertThat(tenant.code()).isEqualTo("C-CENTRAL-000004");
+        assertThat(tenant.taxId()).isNull();
+        Site other = site();
+        assertThat(admin.createErpCustomer(other.company().getId(), new CreateErpCustomerRequest(" ", "Other", null, null, null)).code())
+                .isEqualTo("C-CENTRAL-000001");
+        var start = new CountDownLatch(1);
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            var a = executor.submit(() -> { start.await(); return admin.createErpCustomer(site.company().getId(),
+                    new CreateErpCustomerRequest(null, "Concurrent admin", null, null, null)); });
+            var b = executor.submit(() -> { start.await(); return createAsTenant(site.company().getId()); });
+            start.countDown();
+            assertThat(List.of(a.get(10, TimeUnit.SECONDS).code(), b.get(10, TimeUnit.SECONDS).code()))
+                    .containsExactlyInAnyOrder("C-CENTRAL-000005", "C-CENTRAL-000006");
+        } finally { executor.shutdownNow(); executor.awaitTermination(15, TimeUnit.SECONDS); }
+    }
+
+    private com.tpverp.saas.admin.ErpCustomerResponse createAsTenant(UUID companyId) {
+        var request = new org.springframework.mock.web.MockHttpServletRequest();
+        request.setAttribute("tenant.context", new com.tpverp.saas.tenant.TenantContext(companyId, "test", "ADMIN",
+                java.util.Set.of(), java.util.Set.of()));
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(request));
+        try { return tenantService.createErpCustomer(new CreateErpCustomerRequest(null, "Tenant customer", null, null, null)); }
+        finally { org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes(); }
+    }
 
     @Test
     void companyFixturesUseTheirOwnSchema() {
@@ -278,7 +350,7 @@ class CustomerIdentityPostgreSqlTest {
     }
 
     @Test
-    void masterRenameCannotBypassPendingOperationAndCsvRespectsChecksum() {
+    void masterRenameAndCsvCannotBypassPendingOperation() {
         Site site = site();
         var create = request(site, "DNI", "12345678Z");
         var first = service.reserve(create, site.token());
@@ -286,8 +358,9 @@ class CustomerIdentityPostgreSqlTest {
         service.reserve(rename(create, first, "NIF", "B12345674"), site.token());
         assertThatThrownBy(() -> jdbc.update("update saas_erp_customer set tax_id = 'ABC' where id = ?", first.customerId()))
                 .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("CUSTOMER_IDENTITY_CONFLICT");
-        assertCode(() -> csv.importCsv(site.company().getId(), "customers",
-                "code,name,tax_id,email,phone,document_type\nC-001,Cliente,12345678A,,,DNI\n"), "CUSTOMER_DOCUMENT_INVALID");
+        assertThatThrownBy(() -> csv.importCsv(site.company().getId(), "customers",
+                "code,name,tax_id,email,phone,document_type\nC-001,Cliente,12345678A,,,DNI\n"))
+                .hasMessageContaining("CUSTOMER_IDENTITY_CONFLICT");
     }
 
     @Test
@@ -328,7 +401,7 @@ class CustomerIdentityPostgreSqlTest {
         assertCode(() -> sync.receive(stolen, other.token()), "CUSTOMER_IDENTITY_CONFLICT");
         mvc.perform(post("/api/v1/customer-identities/reservations")
                 .header("X-TPV-Installation-Token", site.token()).contentType(MediaType.APPLICATION_JSON)
-                .content(mapper.writeValueAsBytes(request(site, "DNI", "12345678A"))))
+                .content(mapper.writeValueAsBytes(request(site, "UNKNOWN", "12345678A"))))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("CUSTOMER_DOCUMENT_INVALID"));
         assertThat(count("saas_erp_customer", site.company().getId())).isZero();
     }

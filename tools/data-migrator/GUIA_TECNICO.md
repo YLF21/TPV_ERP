@@ -2,7 +2,7 @@
 
 Esta herramienta local escribe directamente en la base de la tienda. No se
 instala dentro de Ventas o Gestión. Utilice la **carpeta técnica completa** y
-un perfil del técnico protegido. La versión de destino debe ser V309; no
+un perfil del técnico protegido. La versión de destino debe ser V310; no
 actualice una tienda desde el migrador. No use una tienda en explotación.
 Si recibe el paquete portátil ZIP, extráigalo completo en una carpeta local
 del técnico y ejecute **Migración de datos.exe** desde ella. El ZIP no incluye
@@ -14,7 +14,7 @@ Desde la bandeja fiscal, seleccione un caso. Compare las fichas de origen, sus d
 y el número de documentos. Para titulares distintos, mantenga las fichas separadas y corrija la
 razón social, el tipo y el número fiscal con documentación. Para un mismo titular agrupe solo
 las fichas confirmadas y elija la principal; también puede formar subgrupos. Cuando todos los
-clientes del caso comparten un CIF válido, «Unificar clientes con este CIF» prepara un solo
+clientes del caso comparten el mismo CIF, «Unificar clientes con este CIF» prepara un solo
 titular, sin confirmar el cambio. «Escribir razón social» permite introducir el nombre oficial
 aunque no figure en ninguna ficha. El selector de titular sirve para agrupar, no limita los nombres.
 
@@ -145,3 +145,21 @@ Para verificar impresión y cobro use un vale sintético, no un saldo del client
    siguen las reglas de esPOS. Complete la
    [verificación de ofertas y sincronización de fidelización](POST_IMPORT.md)
    antes de declarar la instalación lista. No realice cobros reales de prueba.
+
+
+**Alta operativa con datos fiscales pendientes (V310).** Clientes y proveedores se
+crean por defecto aunque falte el NIF o contenga errores. No se comprueba su formato
+ni el último carácter durante la migración. Un número informado sin tipo conserva
+el número y deja el tipo sin asignar. Ausencias y marcadores formados solo por espacios
+y guiones se guardan como SQL NULL en ambos campos; nunca como cadenas vacías o NIF
+ficticios. Las fichas sin número o con el mismo nombre no se fusionan. Los números
+informados repetidos requieren decidir explícitamente: corregir, retirar el número
+o unir las fuentes que sean del mismo titular. Las decisiones guardadas de omisión,
+solo histórico y fusión se mantienen. El original se conserva en la copia, su huella
+por correspondencia y las observaciones de la ficha/dirección importada.
+
+Cada cliente operativo creado encola su UUID una sola vez en `customer_identity_queue`,
+dentro de la misma transacción; histórico y omisiones no encolan clientes. El migrador
+no contacta con SaaS. El backend procesa la cola al activar la sincronización de la
+instalación; los clones de prueba deben mantener `tpv.sync.worker-enabled=false`.
+La conciliación, rollback y reintento conservan las relaciones, saldos y códigos C-/S-.

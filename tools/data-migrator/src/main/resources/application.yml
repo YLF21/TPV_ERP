@@ -12,7 +12,7 @@ logging:
 
 tpv:
   migration:
-    expected-schema-version: 309
+    expected-schema-version: 310
     lock-directory: ${TPV_MIGRATION_LOCK_DIRECTORY:${java.io.tmpdir}/tpv-erp-migration}
     pg-dump-command: ${TPV_PG_DUMP_COMMAND:}
     pg-restore-command: ${TPV_PG_RESTORE_COMMAND:}

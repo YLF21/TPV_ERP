@@ -27,10 +27,9 @@ class DesktopPartyMergeExistingTest {
             assertEquals("cliente:2", reviews.reviewForRow("cliente:1").primary());
             assertEquals("B00000000", reviews.reviewForRow("cliente:1").documentNumber());
             JsonNode after = json.valueToTree(reviews.queue());
-            assertEquals(2, after.path("total").asInt());
+            assertEquals(1, after.path("total").asInt());
             assertEquals("F-01", after.at("/cases/0/id").asText());
             assertTrue(after.at("/cases/0/resolved").asBoolean());
-            assertEquals("F-02", after.at("/cases/1/id").asText());
             var safety = DesktopPartyImportSafety.inspect(session, plan, reviews, DesktopPartyOmissions.inspect(session, plan));
             safety.requireSafe();
             assertEquals(2, safety.addressCount("cliente:2"));
@@ -64,7 +63,7 @@ class DesktopPartyMergeExistingTest {
             plan.set("historyOnlyCustomers", json.valueToTree(List.of(1)));
             JsonNode queue = json.valueToTree(DesktopPartyReviews.inspect(session, plan).queue());
             assertEquals(1, queue.path("total").asInt());
-            assertEquals("F-02", queue.at("/cases/0/id").asText());
+            assertEquals("F-01", queue.at("/cases/0/id").asText());
             assertEquals("cliente:2", queue.at("/cases/0/members/0/rowId").asText());
         }
     }
@@ -103,7 +102,7 @@ class DesktopPartyMergeExistingTest {
         }
         try (var session = open(Map.of("cliente", List.of(party("C1", "B00000000"))))) {
             var reviews = DesktopPartyReviews.inspect(session, plan(session, List.of()));
-            for (String invalid : new String[]{null, "", " ", "B00000001", "FR123", "B00000000\n"})
+            for (String invalid : new String[]{null, "", " ", "B00000000\n"})
                 assertCode("PARTY_REVIEW_TARGET_DOCUMENT_INVALID", () -> reviews.targets(invalid));
             assertEquals(0, json.valueToTree(reviews.targets("A00000000")).path("targets").size());
         }

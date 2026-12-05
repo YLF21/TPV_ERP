@@ -365,6 +365,7 @@ public class VerifactuXmlService {
             return;
         }
         var customer = (Map<String, Object>) value;
+        if (Boolean.FALSE.equals(customer.get("destinatarioFiscal"))) return;
         var recipients = child(document, parent, "Destinatarios");
         var recipient = child(document, recipients, "IDDestinatario");
         text(document, recipient, "NombreRazon", string(customer, "nombreFiscal"));

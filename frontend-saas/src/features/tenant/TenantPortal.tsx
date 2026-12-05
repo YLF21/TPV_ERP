@@ -293,7 +293,7 @@ export function TenantMasterCreate({ credentials, onRefresh, onNotice }: { crede
     event.preventDefault();
     setBusy(true);
     try {
-      if (mode === "customers") await api.createTenantErpCustomer(credentials, party);
+      if (mode === "customers") await api.createTenantErpCustomer(credentials, { ...party, code: undefined, documentType: "NIF" });
       else if (mode === "products") await api.createTenantErpProduct(credentials, product);
       else if (mode === "suppliers") await api.createTenantErpSupplier(credentials, party);
       else await api.createTenantErpWarehouse(credentials, warehouse);
@@ -321,7 +321,7 @@ export function TenantMasterCreate({ credentials, onRefresh, onNotice }: { crede
       <Input label={t("name")} value={warehouse.name} onChange={(name) => setWarehouse({ ...warehouse, name })} required />
       <Input label={t("address")} value={warehouse.address} onChange={(address) => setWarehouse({ ...warehouse, address })} />
     </> : <>
-      <Input label={t("code")} value={party.code} onChange={(code) => setParty({ ...party, code })} required />
+      {mode === "suppliers" && <Input label={t("code")} value={party.code} onChange={(code) => setParty({ ...party, code })} required />}
       <Input label={t("name")} value={party.name} onChange={(name) => setParty({ ...party, name })} required />
       <Input label={t("taxId")} value={party.taxId} onChange={(taxId) => setParty({ ...party, taxId })} />
       <Input label={t("email")} type="email" value={party.email} onChange={(email) => setParty({ ...party, email })} />

@@ -201,7 +201,7 @@ public class DocumentFiscalQrService {
                 testNotice,
                 issuerName,
                 issuerTaxId,
-                issuerAddress);
+                issuerAddress, InvoiceRecipient.fromFiscalRecord(record.getSnapshot()));
     }
 
     private static boolean nonBlank(String value) {
@@ -242,7 +242,8 @@ public class DocumentFiscalQrService {
             String testNotice,
             String issuerName,
             String issuerTaxId,
-            Map<String, String> issuerAddress) {
+            Map<String, String> issuerAddress,
+            InvoiceRecipient recipient) {
 
         /** Compatibility constructor for snapshots predating frozen issuer metadata. */
         public FiscalQrPrintData(
@@ -256,13 +257,13 @@ public class DocumentFiscalQrService {
                 String legend,
                 String testNotice) {
             this(url, payloadSha256, formatVersion, generatorVersion, mode,
-                    environment, prefix, legend, testNotice, null, null, null);
+                    environment, prefix, legend, testNotice, null, null, null, null);
         }
 
         /** Compatibility constructor for isolated adapters and older tests. */
         public FiscalQrPrintData(String url, String payloadSha256) {
             this(url, payloadSha256, null, null, null, null, null, null, null,
-                    null, null, null);
+                    null, null, null, null);
         }
 
         public FiscalQrPrintData {
@@ -281,7 +282,7 @@ public class DocumentFiscalQrService {
             }
             return new FiscalPrintView(formatVersion, generatorVersion, mode, environment,
                     url, payloadSha256, prefix, legend, testNotice,
-                    issuerName, issuerTaxId, issuerAddress);
+                    issuerName, issuerTaxId, issuerAddress, recipient);
         }
     }
 }

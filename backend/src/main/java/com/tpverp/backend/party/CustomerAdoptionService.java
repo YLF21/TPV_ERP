@@ -168,7 +168,7 @@ public class CustomerAdoptionService {
     }
 
     private static CustomerDocumentIdentity identity(DocumentType type, String number) {
-        try { return CustomerDocumentIdentity.validate(type, number); }
+        try { return CustomerDocumentIdentity.registration(type, number); }
         catch (IllegalArgumentException exception) { throw CustomerIdentityException.invalid(); }
     }
 

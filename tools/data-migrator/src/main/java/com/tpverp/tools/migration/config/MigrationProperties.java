@@ -21,7 +21,7 @@ public class MigrationProperties {
         return properties;
     }
 
-    private int expectedSchemaVersion = 309;
+    private int expectedSchemaVersion = 310;
     private Path lockDirectory = Path.of(System.getProperty("java.io.tmpdir"), "tpv-erp-migration");
     private String pgDumpCommand = "";
     private String pgRestoreCommand = "";

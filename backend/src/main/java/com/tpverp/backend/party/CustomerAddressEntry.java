@@ -9,7 +9,7 @@ import org.springframework.http.HttpStatus;
 public record CustomerAddressEntry(UUID id, Address address, String phone, String email, String notes) {
     public record Address(String address, String postalCode, String city, String province, String country) {
         FiscalAddress local() { return new FiscalAddress(address, postalCode, city, province, country); }
-        static Address from(FiscalAddress value) {
+        public static Address from(FiscalAddress value) {
             return value == null ? new Address(null, null, null, null, null) : new Address(value.getAddress(), value.getPostalCode(), value.getCity(),
                     value.getProvince(), value.getCountry());
         }
