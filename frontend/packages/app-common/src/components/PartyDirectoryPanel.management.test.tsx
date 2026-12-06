@@ -8,6 +8,28 @@ vi.mock("../api/client", async (original) => ({...await original<typeof import("
 const session = {username:"ui",displayName:"UI",accessToken:"test",permissions:["ADMIN" as const]};
 beforeEach(() => { localStorage.clear(); vi.mocked(apiRequest).mockReset().mockImplementation(async(path) => path.includes("/management/page") ? {items:[{id:"one",clientId:"C-1",fiscalName:"CLIENTE",documentType:"NIF",documentNumber:"12345678Z",active:true}],hasMore:false} : []); });
 afterEach(cleanup);
+it("keeps the document cell empty without a number and displays existing documents", async () => {
+  const customers = [
+    { id: "empty", documentType: null, documentNumber: null, expected: "" },
+    { id: "type-only", documentType: "NIF", documentNumber: " ", expected: "" },
+    { id: "complete", documentType: "NIF", documentNumber: "12345678Z", expected: "NIF · 12345678Z" },
+    { id: "number-only", documentType: null, documentNumber: "12345678Z", expected: "12345678Z" },
+  ];
+  vi.mocked(apiRequest).mockImplementation(async path => path.includes("/management/page")
+    ? { items: customers.map(({ id, documentType, documentNumber }) => ({
+      id, clientId: `C-${id}`, fiscalName: id, documentType, documentNumber, active: true,
+    })), hasMore: false }
+    : []);
+  render(<PartyDirectoryPanel app="gestion" kind="customers" locale="es" session={session} allowSafeRetirement />);
+
+  for (const { id, expected } of customers) {
+    const name = await screen.findByText(id);
+    const cell = name.closest('[role="row"]')?.querySelector('[data-column-key="document"]');
+    expect(cell?.textContent).toBe(expected);
+    expect(cell).toHaveAttribute("title", expected);
+  }
+});
+
 it("requires explicit application confirmation before deactivating a customer", async () => {
  render(<PartyDirectoryPanel app="gestion" kind="customers" locale="es" session={session} allowSafeRetirement/>);
  fireEvent.doubleClick(await screen.findByText("CLIENTE"));
