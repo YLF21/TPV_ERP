@@ -594,7 +594,10 @@ export function PartyDirectoryPanel({
   function cellText(column: PartyDirectoryColumnKey, entry: PartyDirectoryEntry): string {
     const customer = entry as CustomerView;
     const member = entry as MemberDirectoryView;
-    if (column === "document") return `${entry.documentType} · ${entry.documentNumber}`;
+    if (column === "document") {
+      const number = entry.documentNumber?.trim();
+      return number ? [entry.documentType, number].filter(Boolean).join(" · ") : "";
+    }
     if (column === "location") return [customer.address?.city, customer.address?.province].filter(Boolean).join(", ") || "-";
     if (column === "balance") return Number(member.balance || 0).toLocaleString(locale, { style: "currency", currency: "EUR" });
     if (column === "status") return t(entry.active ? "party.active" : "party.inactive") + (isMember && !member.customerActive ? ` · ${t("party.members.customerInactive")}` : "");
@@ -618,10 +621,6 @@ export function PartyDirectoryPanel({
     if (column === "name") {
       const name = isSupplier ? supplier.legalName : isMember ? member.fiscalName : customer.fiscalName;
       return <span className={cellClassName} data-column-key={column} key={column} title={name}>{name}{isSupplier && supplier.tradeName ? <small>{supplier.tradeName}</small> : null}</span>;
-    }
-    if (column === "document") {
-      const document = `${entry.documentType} · ${entry.documentNumber}`;
-      return <span className={cellClassName} data-column-key={column} key={column} title={document}>{document}</span>;
     }
     if (column === "phone") {
       const phone = entry.phone || "-";
