@@ -7,12 +7,16 @@ import java.util.UUID;
 import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -25,6 +29,8 @@ public class SalesDocumentCheckoutController {
     private static final String ACCESS =
             "hasRole('ADMIN') or hasAnyAuthority('VENTA','GESTION_VENTAS',"
                     + "'INVOICES_WRITE','DELIVERY_NOTES_WRITE')";
+    private static final String INVOICE_ACCESS =
+            "hasRole('ADMIN') or hasAnyAuthority('VENTA','GESTION_VENTAS','INVOICES_WRITE')";
 
     private final CustomerPendingSaleService service;
     private final CustomerReceivablePrintService printing;
@@ -43,6 +49,13 @@ public class SalesDocumentCheckoutController {
         this.service = service;
         this.printing = printing;
         this.views = views;
+    }
+
+    @GetMapping("/customers/{customerId}/invoice-tax-id")
+    @PreAuthorize(INVOICE_ACCESS)
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void requireInvoiceCustomerTaxId(@PathVariable UUID customerId) {
+        service.requireInvoiceCustomerTaxId(customerId);
     }
 
     @PostMapping("/quote")

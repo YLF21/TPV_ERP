@@ -30,6 +30,10 @@ public final class InvoicePartyTaxId {
     }
 
     static void requireCustomer(CustomerRepository customers, UUID companyId, UUID id) {
+        requireCustomer(requireActiveCustomer(customers, companyId, id));
+    }
+
+    static Customer requireActiveCustomer(CustomerRepository customers, UUID companyId, UUID id) {
         if (id == null) {
             throw new IllegalStateException("La factura de venta necesita cliente");
         }
@@ -38,6 +42,6 @@ public final class InvoicePartyTaxId {
         if (!customer.isActive()) {
             throw new IllegalStateException("message.document.customer_inactivo");
         }
-        requireCustomer(customer);
+        return customer;
     }
 }

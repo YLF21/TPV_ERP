@@ -89,6 +89,13 @@ public class CustomerPendingSaleService {
     }
 
     @Transactional(readOnly = true)
+    public void requireInvoiceCustomerTaxId(UUID customerId) {
+        var customer = InvoicePartyTaxId.requireActiveCustomer(
+                customers, organization.currentCompany().getId(), customerId);
+        InvoicePartyTaxId.require(customer.getDocumentType(), customer.getDocumentNumber());
+    }
+
+    @Transactional(readOnly = true)
     public Quote quote(
             CustomerPendingSaleController.CreateRequest request,
             Authentication authentication) {
