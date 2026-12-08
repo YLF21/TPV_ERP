@@ -220,8 +220,8 @@ export function SalesDocumentScreen({
   const [productInformationProduct, setProductInformationProduct] =
     useState<SaleProduct | null>(null);
   const [customerOpen, setCustomerOpen] = useState(false);
-  const [editingFiscalCustomer, setEditingFiscalCustomer] = useState(false);
-  const [draftFiscalIdentityError, setDraftFiscalIdentityError] = useState(false);
+  const [editingCustomerId, setEditingCustomerId] = useState<string | null>(null);
+  const [taxIdCheck, setTaxIdCheck] = useState<{ customer: SaleCustomer; errorKey: string | null } | null>(null);
   const [pendingOpenPriceProduct, setPendingOpenPriceProduct] = useState<SaleProduct | null>(null);
   const [pendingOpenPriceQuantity, setPendingOpenPriceQuantity] = useState(1);
   const [lineEditAction, setLineEditAction] = useState<LineEditAction | null>(null);
@@ -310,7 +310,12 @@ export function SalesDocumentScreen({
     || hasPermission(session, "GESTION_VENTAS")
     || hasPermission(session, documentType === "FACTURA_VENTA"
       ? "INVOICES_WRITE" : "DELIVERY_NOTES_WRITE");
-  const ready = canWrite && Boolean(customer && warehouseId && lines.length > 0)
+  const canEditCustomer = hasPermission(session, "CUSTOMERS_WRITE")
+    || hasPermission(session, "GESTION_CLIENTE_PROVEEDOR");
+  const invoiceCustomer = documentType === "FACTURA_VENTA" && canWrite ? customer : null;
+  const currentTaxIdCheck = taxIdCheck?.customer === invoiceCustomer ? taxIdCheck : null;
+  const taxIdReady = !invoiceCustomer || (currentTaxIdCheck !== null && !currentTaxIdCheck.errorKey);
+  const ready = canWrite && taxIdReady && Boolean(customer && warehouseId && lines.length > 0)
     && !quoteLoading && !quoteError && quotedTotal != null;
   const documentLocked = saving || Boolean(checkoutMode) || Boolean(recovery);
   const handleLineArrowRepeat = useTableArrowRepeat((direction) => {
@@ -396,7 +401,8 @@ export function SalesDocumentScreen({
   }
 
   function chooseDocumentCustomer(option: SaleCustomer) {
-    setCustomer(option);
+    // Reselecting the same customer also refreshes their fiscal data from the store.
+    setCustomer({ ...option });
     setImportedDueDate(null);
     closeCustomerDialog();
     invalidate();
@@ -575,9 +581,33 @@ export function SalesDocumentScreen({
   }, [session.accessToken]);
 
   useEffect(() => {
-    if (!customer || !warehouseId || lines.length === 0 || checkoutMode) {
+    setTaxIdCheck(null);
+    if (!invoiceCustomer) return;
+    const controller = new AbortController();
+    const finish = (errorKey: string | null) => {
+      if (!controller.signal.aborted) setTaxIdCheck({ customer: invoiceCustomer, errorKey });
+    };
+    void apiRequest<void>(
+      `/pos/sales-document-checkouts/customers/${encodeURIComponent(invoiceCustomer.id)}/invoice-tax-id`,
+      { token: session.accessToken, signal: controller.signal },
+    ).then(() => finish(null), error => finish(
+      invoicePartyTaxIdErrorKey(error, "salesDocument.taxId") ?? "salesDocument.taxId.unavailable",
+    ));
+    return () => controller.abort();
+  }, [invoiceCustomer, session.accessToken]);
+
+  function showInvoiceTaxIdError(error: unknown) {
+    const errorKey = invoicePartyTaxIdErrorKey(error, "salesDocument.taxId");
+    if (!invoiceCustomer || !errorKey) return false;
+    setTaxIdCheck({ customer: invoiceCustomer, errorKey });
+    return true;
+  }
+
+  useEffect(() => {
+    if (!customer || !taxIdReady || !warehouseId || lines.length === 0 || checkoutMode) {
       setQuotedTotal(null);
       setQuoteLoading(false);
+      setQuoteError("");
       return;
     }
     let active = true;
@@ -603,7 +633,9 @@ export function SalesDocumentScreen({
       }).then((quote) => {
         if (active) setQuotedTotal(Number(quote.total));
       }).catch((error) => {
-        if (active) setQuoteError(error instanceof Error ? error.message : t("salesDocument.quoteError"));
+        if (active && !showInvoiceTaxIdError(error)) {
+          setQuoteError(error instanceof Error ? error.message : t("salesDocument.quoteError"));
+        }
       }).finally(() => {
         if (active) setQuoteLoading(false);
       });
@@ -617,6 +649,7 @@ export function SalesDocumentScreen({
     checkoutId,
     checkoutMode,
     customer,
+    taxIdReady,
     documentType,
     editingDraft,
     importedDueDate,
@@ -1264,7 +1297,6 @@ export function SalesDocumentScreen({
     if (!ready || documentLocked) return;
     setSaving(true);
     setStatus("");
-    setDraftFiscalIdentityError(false);
     setDraftAuthorizationError("");
     try {
       const requestDraft = draft("DRAFT");
@@ -1285,9 +1317,11 @@ export function SalesDocumentScreen({
       );
       resetDocument(t("salesDocument.savedDraft"));
     } catch (error) {
-      const taxIdError = invoicePartyTaxIdErrorKey(error);
-      setDraftFiscalIdentityError(Boolean(taxIdError));
-      const message = taxIdError ? t(taxIdError) : error instanceof Error ? error.message : t("salesDocument.saveError");
+      if (showInvoiceTaxIdError(error)) {
+        setDraftAuthorizationOpen(false);
+        return;
+      }
+      const message = error instanceof Error ? error.message : t("salesDocument.saveError");
       if (draftAuthorizationOpen) setDraftAuthorizationError(message);
       else setStatus(message);
     } finally {
@@ -1369,8 +1403,19 @@ export function SalesDocumentScreen({
               type="button"
               disabled={documentLocked}
               aria-label={[t("salesDocument.selectCustomer"), customer?.fiscalName ?? customer?.clientId].filter(Boolean).join(": ")}
+              aria-describedby={currentTaxIdCheck?.errorKey ? "sales-document-tax-id-error" : undefined}
               onClick={() => setCustomerOpen(true)}
             >{t("salesDocument.selectCustomer")}</button>
+            {currentTaxIdCheck?.errorKey && (
+              <div className="sales-document-customer-warning">
+                <span role="alert" id="sales-document-tax-id-error">{t(currentTaxIdCheck.errorKey)}</span>
+                {currentTaxIdCheck.errorKey !== "salesDocument.taxId.unavailable" && (
+                  <button type="button" disabled={documentLocked} onClick={() => customer && setEditingCustomerId(customer.id)}>
+                    {t("party.invoiceTaxId.editCustomer")}
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </div>
         <div><span>{t("salesDocument.issueDate")}</span><strong>{issueDate}</strong></div>
@@ -1488,8 +1533,6 @@ export function SalesDocumentScreen({
               {loadError || quoteError || shortcutError || shortcutMessage || status}
             </p>
           )}
-          {draftFiscalIdentityError && customer && <button type="button" className="erp-dialog-action-confirm"
-            onClick={() => setEditingFiscalCustomer(true)}>{t("party.invoiceTaxId.editCustomer")}</button>}
           {pendingPrintRetry && (
             <aside className="receivables-error" role="alert">
               <div>
@@ -1777,20 +1820,21 @@ export function SalesDocumentScreen({
           customers={customers}
           selectedCustomerId={customer?.id}
           loading={catalogLoading}
+          editing={editingCustomerId !== null}
+          onEdit={canEditCustomer ? option => setEditingCustomerId(option.id) : undefined}
           onSelect={chooseDocumentCustomer}
           onClose={closeCustomerDialog}
         />
       )}
 
-      {editingFiscalCustomer && customer && <SaleCustomerEditDialog locale={locale} session={session}
-        customerId={customer.id} onCancel={() => setEditingFiscalCustomer(false)} onCreated={(updated) => {
+      {editingCustomerId && <SaleCustomerEditDialog locale={locale} session={session}
+        customerId={editingCustomerId} onCancel={() => setEditingCustomerId(null)} onCreated={(updated) => {
           const merge = (option: SaleCustomer): SaleCustomer => option.id === updated.id
-            ? { ...option, clientId: updated.clientId, fiscalName: updated.fiscalName,
-              documentNumber: updated.documentNumber } : option;
+            ? { ...option, ...updated, activeMember: updated.isMember, memberBalance: updated.balance }
+            : option;
           setCustomer(current => current ? merge(current) : current);
           setCustomers(current => current.map(merge));
-          setEditingFiscalCustomer(false);
-          setDraftFiscalIdentityError(false);
+          setEditingCustomerId(null);
           setStatus("");
         }} />}
 
@@ -1838,7 +1882,7 @@ export function SalesDocumentScreen({
           onCancel={() => {
             if (!recovery) setCheckoutMode(null);
           }}
-          onEditFiscalCustomer={customer ? () => setEditingFiscalCustomer(true) : undefined}
+          onEditFiscalCustomer={customer ? () => setEditingCustomerId(customer.id) : undefined}
           onSuccess={(result, retryPrint, technicalMessage) => {
             setPendingPrintRetry(() => retryPrint ?? null);
             setPrintFailureMessage(technicalMessage ?? "");

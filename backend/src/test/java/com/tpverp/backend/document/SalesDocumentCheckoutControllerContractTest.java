@@ -7,6 +7,9 @@ import java.lang.reflect.Method;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.RequestMapping;
 
 class SalesDocumentCheckoutControllerContractTest {
@@ -27,6 +30,19 @@ class SalesDocumentCheckoutControllerContractTest {
                 org.springframework.security.core.Authentication.class);
         assertThat(create.getReturnType())
                 .isEqualTo(SalesDocumentCheckoutController.Result.class);
+    }
+
+    @Test
+    void invoiceCustomerTaxIdEndpointRequiresInvoiceAccessAndReturnsNoContent() throws Exception {
+        var method = SalesDocumentCheckoutController.class.getDeclaredMethod(
+                "requireInvoiceCustomerTaxId", java.util.UUID.class);
+        assertThat(method.getAnnotation(GetMapping.class).value())
+                .containsExactly("/customers/{customerId}/invoice-tax-id");
+        assertThat(method.getAnnotation(ResponseStatus.class).value())
+                .isEqualTo(HttpStatus.NO_CONTENT);
+        assertThat(method.getAnnotation(PreAuthorize.class).value())
+                .contains("VENTA", "GESTION_VENTAS", "INVOICES_WRITE")
+                .doesNotContain("DELIVERY_NOTES_WRITE");
     }
 
     @Test

@@ -129,6 +129,66 @@ describe("SalesDocumentCustomerDialog", () => {
     expect(onSelect).toHaveBeenCalledExactlyOnceWith(customers[1]);
   });
 
+  it("offers no edit action when onEdit is absent", () => {
+    const onSelect = vi.fn();
+    render(<SalesDocumentCustomerDialog locale="es" customers={customers} onSelect={onSelect} onClose={vi.fn()} />);
+
+    expect(screen.queryByRole("button", { name: /Modificar cliente/ })).not.toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Buscar cliente" }), { key: "F7" });
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("edits the highlighted customer by button without accepting or closing the dialog", () => {
+    const onEdit = vi.fn();
+    const onSelect = vi.fn();
+    const onClose = vi.fn();
+    render(<SalesDocumentCustomerDialog locale="es" customers={customers} onEdit={onEdit} onSelect={onSelect} onClose={onClose} />);
+
+    const second = screen.getByRole("option", { name: /Cliente Dos SL/ });
+    fireEvent.click(second);
+    expect(second).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(screen.getByRole("button", { name: /Modificar cliente/ }));
+
+    expect(onEdit).toHaveBeenCalledExactlyOnceWith(customers[1]);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog", { name: "Seleccionar dirección" })).not.toBeInTheDocument();
+  });
+
+  it("uses F7 from the search field to edit the active row without accepting it", () => {
+    const onEdit = vi.fn();
+    const onSelect = vi.fn();
+    const onClose = vi.fn();
+    render(<SalesDocumentCustomerDialog locale="es" customers={customers} onEdit={onEdit} onSelect={onSelect} onClose={onClose} />);
+
+    const search = screen.getByRole("textbox", { name: "Buscar cliente" });
+    expect(search).toHaveFocus();
+    fireEvent.keyDown(search, { key: "ArrowDown" });
+    expect(screen.getByRole("option", { name: /Cliente Dos SL/ })).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(search, { key: "F7" });
+
+    expect(onEdit).toHaveBeenCalledExactlyOnceWith(customers[1]);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(search).toHaveFocus();
+  });
+
+  it("cannot edit when no customer row is available", () => {
+    const onEdit = vi.fn();
+    const onSelect = vi.fn();
+    render(<SalesDocumentCustomerDialog locale="es" customers={customers} onEdit={onEdit} onSelect={onSelect} onClose={vi.fn()} />);
+    const search = screen.getByRole("textbox", { name: "Buscar cliente" });
+    fireEvent.change(search, { target: { value: "NO-EXISTE" } });
+
+    const edit = screen.getByRole("button", { name: /Modificar cliente/ });
+    expect(edit).toBeDisabled();
+    fireEvent.click(edit);
+    fireEvent.keyDown(search, { key: "F7" });
+
+    expect(onEdit).not.toHaveBeenCalled();
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
   it("filters by customer code, fiscal name or document and resets the highlighted result", () => {
     const onSelect = vi.fn();
     render(<SalesDocumentCustomerDialog locale="es" customers={customers} selectedCustomerId="customer-two" onSelect={onSelect} onClose={vi.fn()} />);

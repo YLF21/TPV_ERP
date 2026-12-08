@@ -16,6 +16,7 @@ import com.tpverp.backend.organization.Store;
 import com.tpverp.backend.audit.AuditService;
 import com.tpverp.backend.party.Customer;
 import com.tpverp.backend.party.CustomerRepository;
+import com.tpverp.backend.party.DocumentType;
 import com.tpverp.backend.security.application.OperationalPermissionAuthorizationService.Authorization;
 import com.tpverp.backend.security.sales.SaleOperationCode;
 import com.tpverp.backend.security.sales.SaleOperationSecurityService;
@@ -125,6 +126,61 @@ class CustomerPendingSaleServiceTest {
                 saleOperationSecurity, documentMutationAuthorization,
                 authorizationManifests, paymentMethods,
                 Clock.fixed(NOW, ZoneOffset.UTC));
+    }
+
+    @Test
+    void invoiceCustomerTaxIdUsesCurrentCompanyAndAcceptsValidNifWithoutFiscalAddress() {
+        var customerId = UUID.randomUUID();
+        when(customer.isActive()).thenReturn(true);
+        when(customer.getDocumentType()).thenReturn(DocumentType.DNI);
+        when(customer.getDocumentNumber()).thenReturn("12345678Z");
+
+        service.requireInvoiceCustomerTaxId(customerId);
+
+        verify(customers).findByIdAndCompanyId(customerId, companyId);
+        verify(customer, never()).hasCompleteFiscalData();
+    }
+
+    @Test
+    void invoiceCustomerTaxIdReturnsExistingFiscalErrorCodes() {
+        var customerId = UUID.randomUUID();
+        when(customer.isActive()).thenReturn(true);
+        when(customer.getDocumentType()).thenReturn(DocumentType.DNI);
+        when(customer.getDocumentNumber()).thenReturn("12345678A");
+
+        assertThatThrownBy(() -> service.requireInvoiceCustomerTaxId(customerId))
+                .isInstanceOfSatisfying(InvoicePartyTaxIdException.class,
+                        error -> assertThat(error.code()).isEqualTo("INVOICE_PARTY_TAX_ID_INVALID"));
+
+        when(customer.getDocumentType()).thenReturn(DocumentType.PASAPORTE);
+        assertThatThrownBy(() -> service.requireInvoiceCustomerTaxId(customerId))
+                .isInstanceOfSatisfying(InvoicePartyTaxIdException.class,
+                        error -> assertThat(error.code()).isEqualTo("INVOICE_PARTY_TAX_ID_REQUIRED"));
+    }
+
+    @Test
+    void invoiceCustomerTaxIdRejectsCustomerOutsideCurrentCompany() {
+        var customerId = UUID.randomUUID();
+        when(customers.findByIdAndCompanyId(customerId, companyId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.requireInvoiceCustomerTaxId(customerId))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Cliente de factura no encontrado");
+
+        verify(customers).findByIdAndCompanyId(customerId, companyId);
+        verifyNoInteractions(customer);
+    }
+
+    @Test
+    void invoiceCustomerTaxIdRejectsInactiveCustomerBeforeInspectingIdentity() {
+        var customerId = UUID.randomUUID();
+
+        assertThatThrownBy(() -> service.requireInvoiceCustomerTaxId(customerId))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("message.document.customer_inactivo");
+
+        verify(customer, never()).getDocumentType();
+        verify(customer, never()).getDocumentNumber();
     }
 
     @Test

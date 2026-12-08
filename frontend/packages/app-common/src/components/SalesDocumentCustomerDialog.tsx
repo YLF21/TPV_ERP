@@ -15,6 +15,8 @@ type SalesDocumentCustomerDialogProps = {
   customers: SaleCustomer[];
   selectedCustomerId?: string;
   loading?: boolean;
+  editing?: boolean;
+  onEdit?: (customer: SaleCustomer) => void;
   onSelect: (customer: SaleCustomer) => void;
   onClose: () => void;
 };
@@ -24,6 +26,8 @@ export function SalesDocumentCustomerDialog({
   customers,
   selectedCustomerId = "",
   loading = false,
+  editing = false,
+  onEdit,
   onSelect,
   onClose,
 }: SalesDocumentCustomerDialogProps) {
@@ -45,14 +49,15 @@ export function SalesDocumentCustomerDialog({
   }, [customers, loading, query]);
   const selected = results.find((customer) => customer.id === highlightedId) ?? results[0];
   const optionId = (customerId: string) => `${id}-customer-${encodeURIComponent(customerId)}`;
+  const selectorHidden = editing || Boolean(customerAddressChoice);
 
   useEffect(() => {
     const dialog = dialogRef.current;
-    if (!dialog) return;
+    if (!dialog || editing) return;
     const deactivate = activateModalFocusTrap(dialog as unknown as ModalFocusRoot, document);
     inputRef.current?.focus();
     return deactivate;
-  }, []);
+  }, [editing]);
 
   useLayoutEffect(() => {
     if (focusMovedOptionRef.current === null || !selected) return;
@@ -76,7 +81,7 @@ export function SalesDocumentCustomerDialog({
     focusMovedOptionRef.current = document.activeElement?.getAttribute("role") === "option";
     setHighlightedId(results[nextIndex].id);
     return true;
-  }, !loading && results.length > 0 && !customerAddressChoice);
+  }, !loading && results.length > 0 && !selectorHidden);
 
   function chooseCustomer(customer: SaleCustomer) {
     const addresses = customer.addresses ?? [];
@@ -90,7 +95,7 @@ export function SalesDocumentCustomerDialog({
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLElement>) {
-    if (customerAddressChoice) {
+    if (selectorHidden) {
       event.stopPropagation();
       return;
     }
@@ -99,6 +104,12 @@ export function SalesDocumentCustomerDialog({
       event.preventDefault();
       event.stopPropagation();
       onClose();
+      return;
+    }
+    if (event.key === "F7" && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (selected) onEdit?.(selected);
       return;
     }
     const target = event.target instanceof HTMLElement ? event.target : null;
@@ -120,8 +131,8 @@ export function SalesDocumentCustomerDialog({
   return (
     <>
     <div className="sale-action-overlay sales-document-customer-overlay" role="presentation"
-      aria-hidden={Boolean(customerAddressChoice)} inert={Boolean(customerAddressChoice)}
-      style={customerAddressChoice ? { visibility: "hidden" } : undefined}>
+      aria-hidden={selectorHidden} inert={selectorHidden}
+      style={selectorHidden ? { visibility: "hidden" } : undefined}>
       <section
         ref={dialogRef}
         className="sale-action-dialog sale-business-dialog sales-document-customer-selector"
@@ -205,6 +216,12 @@ export function SalesDocumentCustomerDialog({
               {results.length} {t(results.length === 1 ? "sale.searchDialog.result" : "sale.searchDialog.results")}
             </span>}
           </div>
+          {onEdit && (
+            <button type="button" disabled={!selected} aria-keyshortcuts="F7"
+              onClick={() => selected && onEdit(selected)}>
+              <span>{t("sale.customer.edit")}</span><kbd aria-hidden="true">F7</kbd>
+            </button>
+          )}
           <button
             type="button"
             className="sales-document-customer-confirm erp-dialog-action-confirm"

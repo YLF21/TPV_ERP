@@ -72,6 +72,7 @@ function configureDocumentApi(
   }],
 ) {
   apiRequest.mockImplementation((path: string, options?: { body?: unknown }) => {
+    if (path.endsWith("/invoice-tax-id")) return Promise.resolve(undefined);
     if (path === "/sales/operation-security") {
       return Promise.resolve(operationSecurity);
     }
@@ -133,6 +134,236 @@ afterEach(() => {
 });
 
 describe("SalesDocumentScreen", () => {
+  it("only allows customer selection when the seller lacks customer editing permissions", async () => {
+    configureDocumentApi([]);
+    render(<SalesDocumentScreen locale="es" session={session} terminalContext={terminalContext} />);
+    fireEvent.click(await screen.findByRole("button", { name: /seleccionar cliente/i }));
+    const selector = within(screen.getByRole("dialog", { name: /seleccionar cliente/i }));
+    expect(await selector.findByRole("option", { name: /cliente fiscal sl/i })).toBeVisible();
+    expect(selector.queryByRole("button", { name: "Modificar cliente" })).not.toBeInTheDocument();
+    fireEvent.keyDown(selector.getByRole("textbox"), { key: "F7" });
+    expect(screen.queryByRole("dialog", { name: "Modificar cliente" })).not.toBeInTheDocument();
+    expect(selector.getByRole("button", { name: "Seleccionar cliente" })).toBeEnabled();
+  });
+
+  it("edits the highlighted customer with F7 and keeps the document customer until selection", async () => {
+    const customerA = {
+      id: "customer-a", clientId: "C-001", fiscalName: "Cliente Uno SL", documentNumber: "B11111111",
+    };
+    const customerB = {
+      id: "customer-b", clientId: "C-002", fiscalName: "Cliente Dos SL", documentNumber: "12345678Z",
+    };
+    const address = {
+      id: "address-b", address: { address: "CALLE DOS", postalCode: "35120", city: "Mogán", province: "Las Palmas", country: "ES" },
+      phone: "600222222", email: null, notes: "",
+    };
+    const detailedB = {
+      ...customerB, documentType: "NIF", active: true, isMember: false, version: 3,
+      address: address.address, phone: address.phone, addresses: [address],
+      addressBookRevision: 1, addressSyncStatus: "SYNCED",
+    };
+    configureDocumentApi([], [], documentOperationSecurity, [customerA, customerB]);
+    const respond = apiRequest.getMockImplementation()!;
+    apiRequest.mockImplementation((path: string, options?: { method?: string; body?: unknown }) => {
+      if (path === "/commercial-contact-channels") return Promise.resolve([]);
+      if (path === "/customers/customer-b/addresses/refresh") return Promise.resolve(detailedB);
+      if (path === "/customers/customer-b" && options?.method === "PUT") {
+        return Promise.resolve({ ...detailedB, fiscalName: "Cliente Dos Actualizado SL", version: 4 });
+      }
+      if (path === "/customers/customer-b") return Promise.resolve(detailedB);
+      return respond(path, options);
+    });
+
+    render(<SalesDocumentScreen locale="es" session={{ ...session, permissions: ["VENTA", "CUSTOMERS_WRITE"] }}
+      terminalContext={terminalContext} />);
+    fireEvent.click(await screen.findByRole("button", { name: /seleccionar cliente/i }));
+    fireEvent.doubleClick(within(screen.getByRole("dialog", { name: /seleccionar cliente/i }))
+      .getByRole("option", { name: /cliente uno sl/i }));
+    expect(screen.getByRole("button", { name: /cliente uno sl/i })).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: /seleccionar cliente/i }));
+    const selector = screen.getByRole("dialog", { name: /seleccionar cliente/i });
+    const search = within(selector).getByRole("textbox", { name: "Buscar cliente" });
+    fireEvent.change(search, { target: { value: "Dos" } });
+    const highlightedB = within(selector).getByRole("option", { name: /cliente dos sl/i });
+    expect(highlightedB).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(search, { key: "F7" });
+
+    const editor = await screen.findByRole("dialog", { name: "Modificar cliente" });
+    expect(apiRequest).toHaveBeenCalledWith("/customers/customer-b", expect.objectContaining({ token: "token" }));
+    await waitFor(() => expect(within(editor).getByRole("button", { name: "Guardar" })).toBeEnabled());
+    expect(within(editor).getByLabelText("Nombre o razón social")).toHaveValue("Cliente Dos SL");
+    fireEvent.change(within(editor).getByLabelText("Nombre o razón social"), {
+      target: { value: "Cliente Dos Actualizado SL" },
+    });
+    fireEvent.click(within(editor).getByRole("button", { name: "Guardar" }));
+
+    await waitFor(() => expect(apiRequest).toHaveBeenCalledWith("/customers/customer-b", expect.objectContaining({
+      method: "PUT", body: expect.objectContaining({ fiscalName: "Cliente Dos Actualizado SL", expectedVersion: 3 }),
+    })));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Modificar cliente" })).not.toBeInTheDocument());
+    const reopenedSelector = screen.getByRole("dialog", { name: /seleccionar cliente/i });
+    const restoredSearch = within(reopenedSelector).getByRole("textbox", { name: "Buscar cliente" });
+    expect(restoredSearch).toHaveValue("Dos");
+    expect(restoredSearch).toHaveFocus();
+    const updatedB = within(reopenedSelector).getByRole("option", { name: /cliente dos actualizado sl/i });
+    expect(updatedB).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("button", { name: /cliente uno sl/i })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /cliente dos actualizado sl/i })).not.toBeInTheDocument();
+
+    fireEvent.doubleClick(updatedB);
+    expect(screen.getByRole("button", { name: /cliente dos actualizado sl/i })).toBeVisible();
+  });
+
+  it.each([
+    ["INVOICE_PARTY_TAX_ID_REQUIRED", "Completa el NIF del cliente para crear la factura."],
+    ["INVOICE_PARTY_TAX_ID_INVALID", "Revisa el NIF del cliente, incluida su letra o dígito de control."],
+  ])("checks the selected invoice customer before any line exists: %s", async (code, guidance) => {
+    const traceId = "30227772-e393-45ea-be45-b5ebaf540be1";
+    configureDocumentApi([], [], documentOperationSecurity, [{
+      id: "customer-fiscal",
+      clientId: "C-001-000003",
+      fiscalName: "Cliente sin NIF válido",
+      documentNumber: "",
+    }]);
+    const respond = apiRequest.getMockImplementation()!;
+    apiRequest.mockImplementation((path: string, options?: { body?: unknown }) => {
+      if (path === "/pos/sales-document-checkouts/customers/customer-fiscal/invoice-tax-id") {
+        return Promise.reject(Object.assign(new Error(`Documento fiscal (Ref: ${traceId})`), {
+          problem: { code, traceId },
+        }));
+      }
+      return respond(path, options);
+    });
+
+    render(<SalesDocumentScreen locale="es" session={session} terminalContext={terminalContext} />);
+    fireEvent.click(await screen.findByRole("button", { name: /seleccionar cliente/i }));
+    fireEvent.doubleClick(within(screen.getByRole("dialog", { name: /seleccionar cliente/i }))
+      .getByRole("option", { name: /cliente sin nif válido/i }));
+
+    await waitFor(() => expect(apiRequest.mock.calls.some(([path]) =>
+      path === "/pos/sales-document-checkouts/customers/customer-fiscal/invoice-tax-id")).toBe(true));
+    const customerControl = document.querySelector<HTMLElement>(".sales-document-customer-control")!;
+    expect(await within(customerControl).findByRole("alert")).toHaveTextContent(guidance);
+    expect(document.body).not.toHaveTextContent(traceId);
+    expect(within(customerControl).getByRole("button", { name: "Abrir ficha del cliente" })).toBeVisible();
+    expect(within(screen.getByRole("table", { name: "Líneas del documento" })).getAllByRole("row")).toHaveLength(1);
+    expect(apiRequest).not.toHaveBeenCalledWith("/pos/sales-document-checkouts/quote", expect.anything());
+    expect(apiRequest).not.toHaveBeenCalledWith("/pos/sales-document-checkouts", expect.anything());
+  });
+
+  it("leaves a freely selected delivery-note customer without invoice NIF guidance", async () => {
+    configureDocumentApi([], [], documentOperationSecurity, [{
+      id: "customer-fiscal", clientId: "C-001-000003", fiscalName: "Cliente sin NIF", documentNumber: "",
+    }]);
+    render(<SalesDocumentScreen locale="es" session={session} terminalContext={terminalContext} />);
+    fireEvent.click(screen.getByRole("button", { name: "Albarán" }));
+    fireEvent.click(await screen.findByRole("button", { name: /seleccionar cliente/i }));
+    fireEvent.doubleClick(within(screen.getByRole("dialog", { name: /seleccionar cliente/i }))
+      .getByRole("option", { name: /cliente sin nif/i }));
+
+    expect(screen.getByRole("button", { name: /cliente sin nif/i })).toBeVisible();
+    expect(apiRequest.mock.calls.some(([path]) => String(path).includes("/invoice-tax-id"))).toBe(false);
+    expect(within(document.querySelector<HTMLElement>(".sales-document-customer-context")!)
+      .queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("discards an old customer's NIF failure after selecting a different invoice customer", async () => {
+    configureDocumentApi([], [], documentOperationSecurity, [
+      { id: "customer-1", clientId: "C-001-000003", fiscalName: "Cliente Uno", documentNumber: "" },
+      { id: "customer-2", clientId: "C-001-000004", fiscalName: "Cliente Dos", documentNumber: "B11111111" },
+    ]);
+    let rejectOld!: (reason: unknown) => void;
+    const oldCheck = new Promise((_, reject) => { rejectOld = reject; });
+    const respond = apiRequest.getMockImplementation()!;
+    apiRequest.mockImplementation((path: string, options?: { body?: unknown }) => {
+      if (path.endsWith("/customers/customer-1/invoice-tax-id")) return oldCheck;
+      if (path.endsWith("/customers/customer-2/invoice-tax-id")) return Promise.resolve(undefined);
+      return respond(path, options);
+    });
+
+    render(<SalesDocumentScreen locale="es" session={session} terminalContext={terminalContext} />);
+    fireEvent.click(await screen.findByRole("button", { name: /seleccionar cliente/i }));
+    fireEvent.doubleClick(within(screen.getByRole("dialog", { name: /seleccionar cliente/i }))
+      .getByRole("option", { name: /cliente uno/i }));
+    await waitFor(() => expect(apiRequest.mock.calls.some(([path]) =>
+      path === "/pos/sales-document-checkouts/customers/customer-1/invoice-tax-id")).toBe(true));
+    fireEvent.click(screen.getByRole("button", { name: /seleccionar cliente/i }));
+    fireEvent.doubleClick(within(screen.getByRole("dialog", { name: /seleccionar cliente/i }))
+      .getByRole("option", { name: /cliente dos/i }));
+    await waitFor(() => expect(apiRequest.mock.calls.some(([path]) =>
+      path === "/pos/sales-document-checkouts/customers/customer-2/invoice-tax-id")).toBe(true));
+    await act(async () => { rejectOld({ problem: { code: "INVOICE_PARTY_TAX_ID_REQUIRED" } }); });
+
+    expect(screen.getByRole("button", { name: /cliente dos/i })).toBeVisible();
+    expect(within(document.querySelector<HTMLElement>(".sales-document-customer-context")!)
+      .queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("rechecks the same customer after correcting their NIF and selecting them again", async () => {
+    configureDocumentApi([], [], documentOperationSecurity, [{
+      id: "customer-fiscal", clientId: "C-001-000003", fiscalName: "Cliente Corregido", documentNumber: "",
+    }]);
+    let checkCount = 0;
+    const respond = apiRequest.getMockImplementation()!;
+    apiRequest.mockImplementation((path: string, options?: { body?: unknown }) => {
+      if (path === "/pos/sales-document-checkouts/customers/customer-fiscal/invoice-tax-id") {
+        checkCount += 1;
+        return checkCount === 1
+          ? Promise.reject({ problem: { code: "INVOICE_PARTY_TAX_ID_REQUIRED" } })
+          : Promise.resolve(undefined);
+      }
+      return respond(path, options);
+    });
+
+    render(<SalesDocumentScreen locale="es" session={session} terminalContext={terminalContext} />);
+    fireEvent.click(await screen.findByRole("button", { name: /seleccionar cliente/i }));
+    fireEvent.doubleClick(within(screen.getByRole("dialog", { name: /seleccionar cliente/i }))
+      .getByRole("option", { name: /cliente corregido/i }));
+    const customerControl = document.querySelector<HTMLElement>(".sales-document-customer-control")!;
+    expect(await within(customerControl).findByRole("alert")).toHaveTextContent("Completa el NIF");
+
+    fireEvent.click(screen.getByRole("button", { name: /seleccionar cliente/i }));
+    fireEvent.doubleClick(within(screen.getByRole("dialog", { name: /seleccionar cliente/i }))
+      .getByRole("option", { name: /cliente corregido/i }));
+    await waitFor(() => expect(checkCount).toBe(2));
+    await waitFor(() => expect(within(customerControl).queryByRole("alert")).not.toBeInTheDocument());
+  });
+
+  it("shows a fiscal rejection returned by quote after the customer's NIF check succeeded", async () => {
+    configureDocumentApi([{
+      id: "product-1", code: "P-001", name: "Producto fiscal", salePrice: 10,
+      active: true, taxesIncluded: true, taxRegime: "IVA", taxPercentage: 21,
+    }]);
+    let rejectQuote!: (reason: unknown) => void;
+    const pendingQuote = new Promise((_, reject) => { rejectQuote = reject; });
+    const respond = apiRequest.getMockImplementation()!;
+    apiRequest.mockImplementation((path: string, options?: { body?: unknown }) => {
+      if (path === "/pos/sales-document-checkouts/quote") return pendingQuote;
+      return respond(path, options);
+    });
+
+    render(<SalesDocumentScreen locale="es" session={session} terminalContext={terminalContext} />);
+    fireEvent.click(await screen.findByRole("button", { name: /seleccionar cliente/i }));
+    fireEvent.doubleClick(within(screen.getByRole("dialog", { name: /seleccionar cliente/i }))
+      .getByRole("option", { name: /cliente fiscal sl/i }));
+    await waitFor(() => expect(apiRequest.mock.calls.some(([path]) =>
+      path === "/pos/sales-document-checkouts/customers/customer-1/invoice-tax-id")).toBe(true));
+    const quickEntry = screen.getByLabelText(/entrada.*c.digo/i);
+    fireEvent.change(quickEntry, { target: { value: "P-001" } });
+    fireEvent.submit(quickEntry.closest("form")!);
+    await waitFor(() => expect(apiRequest.mock.calls.some(([path]) =>
+      path === "/pos/sales-document-checkouts/quote")).toBe(true));
+    await act(async () => { rejectQuote({ problem: { code: "INVOICE_PARTY_TAX_ID_INVALID" } }); });
+
+    const customerControl = document.querySelector<HTMLElement>(".sales-document-customer-control")!;
+    expect(await within(customerControl).findByRole("alert"))
+      .toHaveTextContent("Revisa el NIF del cliente, incluida su letra o dígito de control.");
+    expect(within(customerControl).getByRole("button", { name: "Abrir ficha del cliente" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Guardar borrador" })).toBeDisabled();
+    expect(apiRequest.mock.calls.some(([path]) => path === "/pos/sales-document-checkouts")).toBe(false);
+  });
+
   it("moves across document lines for every repeated arrow and ignores repeated commands", async () => {
     configureDocumentApi(["uno", "dos", "tres"].map((name, index) => ({
       id: `product-${index + 1}`,
@@ -234,6 +465,7 @@ describe("SalesDocumentScreen", () => {
 
   it("starts blank, quotes authoritatively and saves an independent invoice draft", async () => {
     apiRequest.mockImplementation((path: string, options?: { body?: unknown }) => {
+      if (path.endsWith("/invoice-tax-id")) return Promise.resolve(undefined);
       if (path === "/products/sale") return Promise.resolve([{
         id: "product-1",
         code: "P-001",
@@ -372,6 +604,7 @@ describe("SalesDocumentScreen", () => {
   it("imports a persisted draft with the keyboard and updates the same document", async () => {
     const updatedBodies: unknown[] = [];
     apiRequest.mockImplementation((path: string, options?: { method?: string; body?: unknown }) => {
+      if (path.endsWith("/invoice-tax-id")) return Promise.resolve(undefined);
       if (path === "/sales/operation-security") {
         return Promise.resolve(documentOperationSecurity);
       }
@@ -543,6 +776,7 @@ describe("SalesDocumentScreen", () => {
   ])("keeps normal pricing when a persisted draft wholesale mode is $label", async ({ wholesaleMode }) => {
     const updatedBodies: unknown[] = [];
     apiRequest.mockImplementation((path: string, options?: { method?: string; body?: unknown }) => {
+      if (path.endsWith("/invoice-tax-id")) return Promise.resolve(undefined);
       if (path === "/sales/operation-security") return Promise.resolve(documentOperationSecurity);
       if (path === "/terminal-configuration/payment") {
         return Promise.resolve({
@@ -671,6 +905,7 @@ describe("SalesDocumentScreen", () => {
       method?: string;
       body?: unknown;
     }) => {
+      if (path.endsWith("/invoice-tax-id")) return Promise.resolve(undefined);
       if (path === "/sales/operation-security") {
         return Promise.resolve(documentOperationSecurity);
       }
