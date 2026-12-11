@@ -45,6 +45,7 @@ const { createWindowsProfileCrypto } = require("./windows-profile-crypto.cjs");
 const { createLinkingConfig } = require("./linking-config.cjs");
 const { discoverBackends } = require("./linking-discovery.cjs");
 const { createBackendConnectionRecovery } = require("./backend-connection-recovery.cjs");
+const { checkStartupClock, createStartupClockGate } = require("./startup-clock.cjs");
 const { createWorkRecoveryStorage } = require("./work-recovery-storage.cjs");
 const { createWindowDisplay, displayTerminalScope, readDisplayMode, windowedBounds } = require("./window-display.cjs");
 
@@ -180,6 +181,13 @@ let runtimeBackendUrl;
 let runtimeBindingId;
 let connectionRecovery;
 let workRecovery;
+let startupReady = false;
+const startupClockGate = createStartupClockGate({ app, dialog, appName,
+  check: () => checkStartupClock({
+    url: new URL('/api/v1/startup/time', runtimeBackendUrl || appUrl).toString(),
+    request: (url, options) => connectionRecovery ? connectionRecovery.request(url, options) : fetch(url, options)
+  })
+});
 const registerPrivilegedHandler = createPrivilegedIpcRegistrar({
   ipcMain,
   getTrustedOrigin: () => trustedAppOrigin
@@ -1717,6 +1725,11 @@ async function initializeDesktopRuntime() {
 app.whenReady().then(async () => {
   try {
     await initializeDesktopRuntime();
+    // A fresh installation must retain its linking wizard. A new approved binding
+    // requires restart before login, so its next startup goes through this gate.
+    if ((linkingStorage.read()?.identity || (!app.isPackaged && process.env.TPV_DESKTOP_APP_URL))
+        && !await startupClockGate()) return;
+    startupReady = true;
     customerDisplayController.start();
     createWindow();
     if (customerDisplayWindowed && desktopAppConfig.key === "venta") {
@@ -1745,7 +1758,7 @@ app.on("window-all-closed", () => {
 });
 
 app.on("activate", () => {
-  if (BrowserWindow.getAllWindows().length === 0) {
+  if (startupReady && BrowserWindow.getAllWindows().length === 0) {
     createWindow();
   }
 });

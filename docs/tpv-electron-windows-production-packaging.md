@@ -9,6 +9,18 @@ Cada comando compila su workspace, crea un staging mínimo y ejecuta `electron-b
 
 En producción Electron arranca un servidor HTTP efímero ligado exclusivamente a `127.0.0.1` y sirve la UI compilada. `TPV_DESKTOP_APP_URL` no puede sustituir ese renderer local en un paquete. Las solicitudes `/api/v1` se retransmiten en streaming al backend.
 
+## Comprobación de hora al iniciar VENTA y GESTIÓN
+
+Antes de mostrar el acceso, ambos programas comprueban una vez por arranque la hora del backend vinculado mediante `GET /api/v1/startup/time`. El endpoint público devuelve únicamente la hora UTC del servidor, sin caché ni datos de sesión. Se permiten diferencias de hasta 120 segundos, inclusive; la comparación tiene en cuenta la duración de la petición y no depende de la zona horaria.
+
+Si la diferencia supera los 2 minutos, aparece un aviso que impide entrar, con **Cerrar programa** y **Reiniciar programa**. El usuario debe corregir la fecha y hora de Windows; la aplicación no modifica el reloj. Reiniciar vuelve a ejecutar la comprobación. Si no se puede consultar la hora (servidor inaccesible, respuesta inválida o espera de más de 5 segundos), se bloquea el acceso con un mensaje de conexión distinto y los mismos botones. No se repite la comprobación durante una sesión abierta.
+
+Una instalación nueva sin identidad vinculada conserva el asistente de vinculación. La vinculación exige reiniciar antes de acceder, y en ese nuevo arranque se comprueba la hora. En desarrollo con `TPV_DESKTOP_APP_URL`, se consulta el endpoint a través del proxy del renderer.
+
+**Orden de actualización:** desplegar primero el backend que incluye el endpoint y después actualizar VENTA y GESTIÓN. Un escritorio actualizado contra un backend antiguo no podrá verificar la hora y bloqueará el acceso. Esta comprobación pertenece a las aplicaciones de escritorio; no añade una restricción al acceso web ni una comprobación periódica en el servidor.
+
+## Configuración del backend
+
 El backend productivo por defecto es `http://127.0.0.1:8080`. La configuración administrada por el instalador debe estar en:
 
 ```text

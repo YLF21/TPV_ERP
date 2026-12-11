@@ -61,6 +61,7 @@ class SecurityConfiguration {
 				.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 				.authorizeHttpRequests(authorize -> authorize
 						.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+						.requestMatchers(HttpMethod.GET, "/api/v1/startup/time").permitAll()
 						.requestMatchers(HttpMethod.POST, "/api/v1/fiscal/export-jobs/download").permitAll()
 						.requestMatchers(HttpMethod.POST, "/api/v1/licenses/link-saas/bootstrap-initial").permitAll()
 						.requestMatchers(HttpMethod.GET, "/api/v1/mail-oauth/callback",
